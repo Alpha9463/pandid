@@ -300,6 +300,26 @@ def test_a_recycle_with_make_up_is_cut_where_it_re_enters_the_process(
         assert _cuts(_reordered(fs, seed)) == {("N", "out_1")}, seed
 
 
+def test_valves_and_products_on_the_return_line_do_not_draw_the_cut_to_them() -> None:
+    """Check that a purge and a row of valves count for less than the equipment of the process."""
+    fs = Flowsheet("valves")
+    m, r, s = (fs.add(U.Block(t, inputs=["W", "W"], outputs=["E", "E"])) for t in "MRS")
+    fs.connect(fs.add(U.Feed("Feed")).outlet, m.in_2)
+    fs.connect(m.out_1, r.in_1)
+    fs.connect(r.out_1, s.in_1)
+    tee = fs.add(U.Tee())
+    fs.connect(s.out_1, tee.inlet, draw_as_recycle=True)
+    fs.connect(tee.branch, fs.add(U.Product("Purge")).inlet)
+    end = tee.outlet
+    for i in range(4):
+        valve = fs.add(U.Valve(f"HV-{i}"))
+        fs.connect(end, valve.inlet)
+        end = valve.outlet
+    fs.connect(end, m.in_1, draw_as_recycle=True)
+    for seed in range(12):
+        assert _cuts(_reordered(fs, seed)) == {("HV-3", "outlet")}, seed
+
+
 def test_renaming_units_does_not_move_the_cut_between_two_declared_streams() -> None:
     """Check that streams equally far from the feeds are told apart without their names."""
     for tags in ("ABCD", "BADC", "DCBA", "CDAB"):
