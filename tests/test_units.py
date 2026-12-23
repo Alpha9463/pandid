@@ -33,6 +33,18 @@ def test_port_lookup_raises_helpful_error():
         w.port("bogus")
 
 
+def test_a_port_cannot_be_assigned():
+    """Check that assigning over a port is refused, naming the call that connects it."""
+    from pandid import units
+
+    feed, pump, valve = units.Feed("F"), units.Pump("P-1"), units.Valve("XV-1")
+    suction, actuator = pump.suction, valve.actuator
+    for unit, name in ((pump, "suction"), (valve, "actuator")):
+        with pytest.raises(AttributeError, match=rf"{name} is a port.*fs\.connect\(\)"):
+            setattr(unit, name, feed.outlet)
+    assert pump.suction is suction and valve.actuator is actuator
+
+
 def test_duplicate_port_name_raises():
     class _Bad(Unit):
         kind = "bad"

@@ -193,6 +193,8 @@ These are removed in 0.4.0.
 
 ### Fixed
 
+- Assigning over a port, `pump.suction = feed.outlet`, is refused and points to
+  `fs.connect()`, where it connected nothing.
 - `valve.actuator = "piston"` and `tee.branch = "inlet"` after construction are
   refused, saying what to build instead, where they were ignored.
 - A `sis`, `logic` or `interlock` balloon draws its letters over its number,

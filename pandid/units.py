@@ -489,7 +489,8 @@ class Unit:
             and finite, or a reassigned ``variant`` cannot carry the
             unit's parts, manholes or sockets.
         AttributeError
-            If an attribute fixed at construction is reassigned.
+            If an attribute fixed at construction, or a port, is
+            reassigned.
 
         Warns
         -----
@@ -506,7 +507,9 @@ class Unit:
                     f"drawn into a box with a positive, finite {name}, or "
                     f"{name}=None to size itself"
                 )
-        if name in self._FIXED_AT_CONSTRUCTION and name in self.__dict__:
+        port = self.__dict__.get("ports", {}).get(name)
+        if name in self._FIXED_AT_CONSTRUCTION and name in self.__dict__ and (
+                port is None or value is None or isinstance(value, str)):
             # A valve class that fixes its actuator takes no other.
             built = "Valve" if getattr(self, "ACTUATOR", "") else type(self).__name__
             raise AttributeError(
@@ -515,6 +518,11 @@ class Unit:
                 f"what this {type(self).__name__} is; reassigning it would "
                 f"leave the drawing disagreeing with the object. Build a new "
                 f"{built} with {name}={value!r} instead."
+            )
+        if port is not None and getattr(value, "owner", None) is not self:
+            raise AttributeError(
+                f"{self.name}: {name} is a port, and assigning to it would draw "
+                f"nothing. Connect a stream to it with fs.connect()."
             )
         old = self.__dict__.get(name)
         super().__setattr__(name, value)
