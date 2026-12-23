@@ -2253,7 +2253,7 @@ class Flowsheet:
         name : str or None, optional
             Fixed name; ``None`` or ``""`` numbers it automatically.
         draw_as_recycle : bool, default=False
-            Prefer this stream as a cycle's return line.
+            Lay out a loop through this stream with it as the return line.
         size, schedule, service : str or float, optional
             Nominal bore, wall schedule and service.
         sequence, spec, insulation : str or float, optional

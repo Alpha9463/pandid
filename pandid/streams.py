@@ -222,7 +222,7 @@ class Stream:
     kind : str
         Connection type, one of :data:`STREAM_KINDS`.
     draw_as_recycle : bool
-        Prefer this stream as the return line of a cycle.
+        Lay out a loop through this stream with it as the return line.
     route : Route or None
         Resolved or manually supplied route.
     color, dasharray : str or None

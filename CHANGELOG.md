@@ -198,6 +198,9 @@ These are removed in 0.4.0.
 - Pinning a unit's `y` where it is already drawn, in a fresh script, leaves every
   other unit where it was. Pinning it elsewhere moves the others only as far as
   they need, and keeps them on the sheet while there is room.
+- A loop with a `draw_as_recycle` line is always cut at that line, whatever order
+  the sheet's units and lines are added in, so its units are laid out from the
+  line's destination round to its source.
 - A round balloon with only a number draws it once, not twice, and in draw.io
   a location bar no longer strikes through a lone number or letters.
 - A valve's tag or fail letters no longer blank out part of a balloon they meet,

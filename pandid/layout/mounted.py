@@ -447,7 +447,9 @@ def _routed_pipes(fs: Flowsheet, runs: list[MountedRun],
               if id(stream) not in segments
               and stream.source.owner in shown and stream.dest.owner in shown]
     pipes = [Stream(name=run.segments[0].name, source=run.source, dest=run.dest,
-                    kind="material") for run in runs]
+                    kind="material",
+                    draw_as_recycle=any(s.draw_as_recycle for s in run.segments))
+             for run in runs]
     with _pipe_view(fs, retained, [*others, *pipes]):
         break_cycles(fs)
         select_faces(fs)
