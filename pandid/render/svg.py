@@ -18,7 +18,7 @@ from pandid.render.escape import escaped, fmt, ident
 from pandid.render.pipe_marks import pipe_marks
 from pandid.render.line_markers import MARKER_TYPE, line_markers
 from pandid.render.symbols import (ARROWHEAD, _STROKE, _TAG_TYPE, balloon_tag, closed_marking,
-                                   default_registry, fail_marking, logic_lettering,
+                                   default_registry, diamond_lettering, fail_marking,
                                    wears_arrowhead)
 from pandid.render.weights import LineWeight, M
 from pandid.route_geometry import stream_polyline
@@ -4721,10 +4721,10 @@ class SvgRenderer:
         cx, cy = x + u_width / 2, y + u_height / 2
         display = getattr(u, "display", "field")
         if getattr(u, "symbol_type", variant) in _DIAMOND_BALLOONS:
-            return [f'    <text x="{cx}" y="{cy + dy}" font-family="sans-serif" '
+            return [f'    <text x="{cx}" y="{fmt(cy + dy, 2)}" font-family="sans-serif" '
                     f'font-size="{size:g}" ' + 'font-weight="bold" ' * bold
                     + f'text-anchor="middle" dominant-baseline="middle">{escaped(text)}</text>'
-                    for text, dy, size, bold in logic_lettering(u)]
+                    for text, dy, size, bold in diamond_lettering(u)]
         # Letters above a location bar and the number below it.
         letters_dy, number_dy = (-10, 11) if display != "field" else (-4, 10)
         if not top:
@@ -5019,17 +5019,7 @@ class SvgRenderer:
         assert plate is not None
         face, along = ((u_height, plate[3] - plate[1]) if upright
                        else (u_width, plate[2] - plate[0]))
-        room = (face + along) / 2
-        moved = _step_aside(item, room, ink, others)
-        # Still over a symbol, such as a balloon wider than the valve:
-        # slide as far as clears it.
-        spot = _unit_label_box(moved)
-        a, b = (1, 3) if upright else (0, 2)
-        over = [_obstacle(o) for v, o in symbols
-                if v is not u and spot is not None and boxes_overlap(spot, o)]
-        if not over:
-            return moved
-        return _step_aside(item, room + max(o[b] - o[a] for o in over), ink, others)
+        return _step_aside(item, (face + along) / 2, ink, others)
 
     def _draw_unit_labels(self, items):
         """Return the label pass: tags on white halos over the lines.

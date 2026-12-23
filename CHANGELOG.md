@@ -194,8 +194,6 @@ These are removed in 0.4.0.
 
 ### Fixed
 
-- A valve's fail or lock letters slide clear of a balloon hung close under it,
-  where their background cut through the balloon's outline.
 - A round balloon with only a number draws it once, not twice, and in draw.io
   a location bar no longer strikes through a lone number or letters.
 - Assigning over a port, `pump.suction = feed.outlet`, is refused and points to
@@ -203,10 +201,8 @@ These are removed in 0.4.0.
 - `valve.actuator = "piston"` and `tee.branch = "inlet"` after construction are
   refused, saying what to build instead, where they were ignored.
 - A `sis`, `logic` or `interlock` balloon draws its letters over its number,
-  `PSLL` over `508`, where it drew the number alone, and grows where the tag
-  needs the room, standing further off its host by as much unless `offset=` is
-  given. `fs.add_instrument("508", variant="interlock")` still draws
-  a bare number.
+  `PSLL` over `508`, in type sized to fit its diamond, where it drew the number
+  alone. `fs.add_instrument("508", variant="interlock")` draws a bare number.
 - A shared display's square in the field,
   `Instrument("FI", 301, variant="shared", display="field")`, is drawn without
   the central bar, and its spec reads back in the field.

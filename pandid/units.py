@@ -135,8 +135,6 @@ _LAYOUT_INPUTS = frozenset(
         "_large_end",
         "_normal_position",
         "reference",
-        "type",
-        "number",
     }
 )
 
@@ -4892,7 +4890,7 @@ class Instrument(Unit):
         self.host: "Stream | Unit | None" = None
         self.at: float | None = None
         self.face = None
-        self._offset: float | None = None
+        self.offset: float = 45.0
         self.angle: float = 90.0
         self.relation: str = "sensing"
         # Primary element whose tag this balloon shares (add_balloon).
@@ -4924,36 +4922,6 @@ class Instrument(Unit):
         """
         self._face = value
         self._face_stated = value is not None
-
-    @property
-    def offset(self) -> float:
-        """Return the distance from the tap to the balloon centre.
-
-        Returns
-        -------
-        float
-            The distance asked for; without one, 45, plus half of what
-            the symbol has grown to fit its tag.
-        """
-        from pandid.render.symbols import default_registry
-
-        if self._offset is not None:
-            return self._offset
-        if self.width is not None or self.height is not None:
-            return 45.0
-        stock = default_registry.get(self.kind, self.variant)
-        return 45.0 + (default_registry.for_unit(self).width - stock.width) / 2
-
-    @offset.setter
-    def offset(self, value: float) -> None:
-        """Set the distance from the tap to the balloon centre.
-
-        Parameters
-        ----------
-        value : float
-            Distance in pixels.
-        """
-        self._offset = value
 
     def _resolved_variant(self, name: str, variant: str, display: str | None) -> str:
         """Set :attr:`display` and return the registered variant.
@@ -5166,7 +5134,7 @@ class Instrument(Unit):
         *,
         at: float | str | None = None,
         face: str | None = None,
-        offset: float | None = None,
+        offset: float = 45.0,
         angle: float = 90.0,
         relation: str = "sensing",
     ) -> "Instrument":
@@ -5190,10 +5158,9 @@ class Instrument(Unit):
             :meth:`~pandid.Flowsheet.route` tries the first of ``"N"``,
             ``"S"`` and ``"W"`` with no line and a process nozzle at its
             middle, kept if no finding grows.
-        offset : float or None, optional
+        offset : float, default=45.0
             Requested tap-to-centre distance in pixels; 0 on a stream
-            draws the balloon in the line. When omitted, 45, plus half
-            of what a trip or logic diamond has grown to fit its tag.
+            draws the balloon in the line.
         angle : float, default=90.0
             Requested degrees counter-clockwise from the flow on a
             stream, or from the face tangent on a unit.
@@ -5243,7 +5210,7 @@ class Instrument(Unit):
                     ).warn(self, where=self.name, stacklevel=stacklevel)
 
     def _attach(self, on: "Stream | Unit", at: float | str | None, face: str | None,
-                offset: float | None, angle: float, relation: str, warn: bool = False) -> None:
+                offset: float, angle: float, relation: str, warn: bool = False) -> None:
         """Anchor this balloon as :meth:`attach` does.
 
         Parameters
@@ -5307,8 +5274,8 @@ class Instrument(Unit):
                     f"{self.name}: face= is a side of {on.name}: 'N', 'S', 'E' or 'W', "
                     f"or 'top', 'bottom', 'left' or 'right', got {named!r}"
                 )
-        offset, angle = None if offset is None else float(offset), float(angle)
-        if offset is not None and offset < 0:
+        offset, angle = float(offset), float(angle)
+        if offset < 0:
             raise ValueError(f"{self.name}: offset= must not be negative, got {offset!r}")
         if relation not in RELATIONS:
             raise ValueError(
@@ -5324,7 +5291,7 @@ class Instrument(Unit):
         self.at = fraction
         self.face = side
         self._face_stated = face is not None or old
-        self._offset = offset
+        self.offset = offset
         self.angle = angle
         self.relation = relation
         self._invalidate_layout()

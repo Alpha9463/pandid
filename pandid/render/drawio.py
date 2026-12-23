@@ -39,10 +39,10 @@ from pandid.render.svg import (_DIAMOND_BALLOONS, _ENCLOSURE_STROKE,
                                resolve_connections, sheet_connections,
                                stream_numbers, stream_polyline, tap_lines, tap_marks,
                                mark_box, tap_route)
-from pandid.render.symbols import (ARROWHEAD, _BODY_INK, _LOOP_TYPE, STEM_FOOT, TRAP_BODY_D,
-                                   TRAP_LEAD, TRAP_W, actuator_art, balloon_tag, closed_marking,
-                                   default_registry, fail_marking, logic_lettering,
-                                   overlay_boxes, wears_arrowhead)
+from pandid.render.symbols import (ARROWHEAD, _BODY_INK, STEM_FOOT, TRAP_BODY_D, TRAP_LEAD,
+                                   TRAP_W, actuator_art, balloon_tag, closed_marking,
+                                   default_registry, diamond_lettering,
+                                   fail_marking, overlay_boxes, wears_arrowhead)
 from pandid.render.weights import LineWeight
 from pandid.streams import PROCESS_KINDS, SIGNAL_KINDS as _SIGNAL_KINDS
 from pandid.validate import Issue
@@ -418,7 +418,7 @@ class _Approximation(NamedTuple):
     marks: "tuple[_Piece, ...]" = ()
 
 
-def _location_bars(sym: "Symbol", shape: "str | None") -> "tuple[_Piece, ...]":
+def _location_bars(variant: str, shape: "str | None") -> "tuple[_Piece, ...]":
     """Return a balloon's location bars as line pieces across a stand-in.
 
     Each bar keeps its height in the balloon and runs between the
@@ -426,8 +426,8 @@ def _location_bars(sym: "Symbol", shape: "str | None") -> "tuple[_Piece, ...]":
 
     Parameters
     ----------
-    sym : Symbol
-        The balloon's symbol.
+    variant : str
+        Registered balloon variant.
     shape : str or None
         Stand-in outline: ``"ellipse"``, ``"hexagon"``, ``"rhombus"``,
         or ``None`` for the rectangle.
@@ -437,6 +437,7 @@ def _location_bars(sym: "Symbol", shape: "str | None") -> "tuple[_Piece, ...]":
     tuple[_Piece, ...]
         One level line per bar, as fractions of the balloon.
     """
+    sym = default_registry.get("instrument", variant)
     out = []
     for y in re.findall(r'<line x1="[\d.]+" y1="([\d.]+)"', sym.svg):
         off = abs(float(y) / sym.height - 0.5)
@@ -447,13 +448,16 @@ def _location_bars(sym: "Symbol", shape: "str | None") -> "tuple[_Piece, ...]":
     return tuple(out)
 
 
-def _balloon(shape: "str | None", inscribed: "str | None" = None) -> _Approximation:
-    """Return the stand-in for a balloon, without its location bars.
+def _balloon(shape: "str | None", variant: str,
+             inscribed: "str | None" = None) -> _Approximation:
+    """Return the stand-in for a balloon, its location bars drawn over it.
 
     Parameters
     ----------
     shape : str or None
         Built-in outline; ``None`` is the rectangle.
+    variant : str
+        Registered balloon variant.
     inscribed : str or None, optional
         Built-in drawn inside the outline.
 
@@ -463,7 +467,7 @@ def _balloon(shape: "str | None", inscribed: "str | None" = None) -> _Approximat
         Stand-in at the detail weight (ISO 10628-1 5.3.1 c)).
     """
     return _Approximation(shape, "", fill=_BALLOON_FILL, weight=LineWeight.DETAIL.width,
-                          inscribed=inscribed)
+                          inscribed=inscribed, marks=_location_bars(variant, shape))
 
 
 # Relative aspect change allowed before a symbol counts as reshaped.
@@ -512,7 +516,7 @@ _APPROXIMATIONS = {
     # Instrument balloons: a circle, a circle in a square, a hexagon, a
     # diamond in a square and a diamond, each in the field, central and
     # subsidiary.
-    **{("instrument", variant): _balloon(shape, inscribed)
+    **{("instrument", variant): _balloon(shape, variant, inscribed)
        for shape, inscribed, variants in (
            ("ellipse", None, ("default", "panel", "aux")),
            (None, "ellipse", ("shared_field", "shared", "shared_subsidiary")),
@@ -1257,10 +1261,7 @@ class DrawioRenderer:
         """
         if sym.drawio_shape or sym.drawio_body_shape:
             return None
-        approx = _APPROXIMATIONS.get((u.kind, getattr(u, "variant", "default")))
-        if approx is not None and u.kind == "instrument":
-            return approx._replace(marks=_location_bars(sym, approx.shape))
-        return approx
+        return _APPROXIMATIONS.get((u.kind, getattr(u, "variant", "default")))
 
     def _placement(self, u, sym) -> "tuple[list[str], bool, bool]":
         """Return the style keys placing a symbol, and its net flips.
@@ -1402,13 +1403,16 @@ class DrawioRenderer:
             text = "<br>".join(_html_text(part) for part in parts)
             offset = (0.0, 0.0)
             if diamond:
-                heights = [dy for _text, dy, _size, _bold in logic_lettering(u)]
-                if len(heights) > 1:
-                    # The lines are spaced as on the sheet.
-                    pitch = fit.length(heights[1] - heights[0])
-                    text = f'<div style="line-height:{fmt(pitch, 2)}px">{text}</div>'
-                elif heights:
-                    offset = (0.0, fit.length(heights[0]))
+                # Each line in its own box, at its size and height on the
+                # sheet.
+                lettered = diamond_lettering(u)
+                middles = [dy - _MIDDLE_LIFT * size for _part, dy, size, _bold in lettered] or [0.0]
+                pitch = fit.length(middles[-1] - middles[0]) or _line_box(fit.length(_TAG_TYPE))
+                text = "".join(
+                    f'<div style="font-size:{fmt(fit.length(size), 2)}px;'
+                    f'line-height:{fmt(pitch, 2)}px">{_html_text(part)}</div>'
+                    for part, _dy, size, _bold in lettered)
+                offset = (0.0, fit.length((middles[0] + middles[-1]) / 2))
             elif display != "field" and len(parts) == 1:
                 # A single line keeps to its side of the bars.
                 offset = (0.0, fit.length(-10.0 if letters else 11.0))
@@ -1419,8 +1423,8 @@ class DrawioRenderer:
             # One size for both lines, capped to fit the balloon.
             return text, ["verticalLabelPosition=middle", "verticalAlign=middle",
                           "align=center",
-                          _drawn_type(_LOOP_TYPE if diamond else _TAG_TYPE, fit,
-                                      lines=len(parts), box=unit_box(u, u.frame))], offset
+                          _drawn_type(_TAG_TYPE, fit, lines=len(parts),
+                                      box=unit_box(u, u.frame))], offset
 
         lines = [u.tag] if u.tag else []
         if u.kind in ("feed", "product"):
@@ -2623,6 +2627,10 @@ def _distribute(weights, total: float) -> list[float]:
 
 # Line box height as a multiple of font size.
 _LINE_BOX = 1.2
+
+# Height of the middle of a line of HTML text above the SVG middle
+# baseline, in ems.
+_MIDDLE_LIFT = 0.09
 
 
 def _line_box(size: float) -> float:

@@ -338,29 +338,29 @@
     <text x="290.0" y="390.0" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="middle" dominant-baseline="middle">KC</text>
     <text x="290.0" y="411.0" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">501</text>
     <use href="#sym_instrument_logic" x="392.25" y="266" width="40.0" height="40.0" />
-    <text x="412.25" y="281.75" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="middle" dominant-baseline="middle">KY</text>
-    <text x="412.25" y="291.5" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">501</text>
+    <text x="412.25" y="281.85" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="middle" dominant-baseline="middle">KY</text>
+    <text x="412.25" y="291.63" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">501</text>
     <use href="#sym_instrument_logic" x="1057.75" y="266" width="40.0" height="40.0" />
-    <text x="1077.75" y="281.75" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="middle" dominant-baseline="middle">KY</text>
-    <text x="1077.75" y="291.5" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">501</text>
+    <text x="1077.75" y="281.85" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="middle" dominant-baseline="middle">KY</text>
+    <text x="1077.75" y="291.63" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">501</text>
     <use href="#sym_instrument_logic" x="443.5" y="632.25" width="40.0" height="40.0" />
-    <text x="463.5" y="648.0" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="middle" dominant-baseline="middle">KY</text>
-    <text x="463.5" y="657.75" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">501</text>
+    <text x="463.5" y="648.1" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="middle" dominant-baseline="middle">KY</text>
+    <text x="463.5" y="657.88" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">501</text>
     <use href="#sym_instrument_logic" x="923.5" y="632.25" width="40.0" height="40.0" />
-    <text x="943.5" y="648.0" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="middle" dominant-baseline="middle">KY</text>
-    <text x="943.5" y="657.75" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">501</text>
+    <text x="943.5" y="648.1" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="middle" dominant-baseline="middle">KY</text>
+    <text x="943.5" y="657.88" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">501</text>
     <use href="#sym_instrument_logic" x="392.25" y="406" width="40.0" height="40.0" />
-    <text x="412.25" y="421.75" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="middle" dominant-baseline="middle">KY</text>
-    <text x="412.25" y="431.5" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">501</text>
+    <text x="412.25" y="421.85" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="middle" dominant-baseline="middle">KY</text>
+    <text x="412.25" y="431.63" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">501</text>
     <use href="#sym_instrument_logic" x="1057.75" y="406" width="40.0" height="40.0" />
-    <text x="1077.75" y="421.75" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="middle" dominant-baseline="middle">KY</text>
-    <text x="1077.75" y="431.5" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">501</text>
+    <text x="1077.75" y="421.85" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="middle" dominant-baseline="middle">KY</text>
+    <text x="1077.75" y="431.63" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">501</text>
     <use href="#sym_instrument_logic" x="436" y="157.75" width="40.0" height="40.0" />
-    <text x="456.0" y="173.5" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="middle" dominant-baseline="middle">KY</text>
-    <text x="456.0" y="183.25" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">501</text>
+    <text x="456.0" y="173.6" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="middle" dominant-baseline="middle">KY</text>
+    <text x="456.0" y="183.38" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">501</text>
     <use href="#sym_instrument_logic" x="916" y="157.75" width="40.0" height="40.0" />
-    <text x="936.0" y="173.5" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="middle" dominant-baseline="middle">KY</text>
-    <text x="936.0" y="183.25" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">501</text>
+    <text x="936.0" y="173.6" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="middle" dominant-baseline="middle">KY</text>
+    <text x="936.0" y="183.38" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">501</text>
     <use href="#sym_instrument" x="108" y="718.5" width="44.0" height="44.0" />
     <text x="130.0" y="736.5" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="middle" dominant-baseline="middle">TT</text>
     <text x="130.0" y="750.5" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">503</text>

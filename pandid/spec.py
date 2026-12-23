@@ -3287,7 +3287,7 @@ def _write_instrument(inst: Instrument) -> dict[str, Any]:
             entry["at"] = inst.at
         elif inst._face_stated:
             entry["face"] = inst.face
-        if inst._offset is not None:
+        if inst.offset != 45.0:
             entry["offset"] = inst.offset
         if inst.angle != 90.0:
             entry["angle"] = inst.angle

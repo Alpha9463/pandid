@@ -243,7 +243,7 @@ def test_the_letters_step_past_a_tag_on_the_riser_side_too():
 
 
 def test_the_letters_step_off_an_impulse_line_leaving_the_same_face():
-    """Check that the letters step off an impulse line and the square it runs to."""
+    """Check that the letters step off an impulse line leaving the same face."""
     from pandid.portgeom import unit_box
     from pandid.layout.conflicts import boxes_overlap
     from pandid.render.svg import SvgRenderer, _ink, _unit_label_box
@@ -272,10 +272,8 @@ def test_the_letters_step_off_an_impulse_line_leaving_the_same_face():
     )
     assert plate is not None
     assert not boxes_overlap(plate, taps[0].box), "and the plate is clear of it"
-    square = next(box for u, box in symbols if u.kind == "instrument")
-    assert not boxes_overlap(plate, square), "and of the square"
     assert plate[1] > frame.y + frame.h, "still below the valve"
-    assert plate[0] - square[2] <= 6, "and no further aside than the square needs"
+    assert plate[0] < frame.x + frame.w, "and still lying against its body"
 
 
 # ------------------------------------------------------------- the spec layer

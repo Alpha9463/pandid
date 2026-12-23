@@ -838,6 +838,13 @@ def test_a_balloon_carries_its_letters_over_its_number():
     assert style["fillColor"] == "#ffffff"
 
 
+# A diamond's letters over its number: each line's font size and height.
+_TWO_LINES = "".join(
+    r'<div style="font-size:([\d.]+)px;line-height:([\d.]+)px">{}</div>'.replace("{}", part)
+    for part in ("{0}", "{1}")
+)
+
+
 @pytest.mark.parametrize("variant", ["default", "shared", "computer", "sis", "logic", "interlock"])
 @pytest.mark.parametrize("display", ["central", "subsidiary"])
 def test_a_barred_balloon_exports_its_location_bars(variant, display):
@@ -850,7 +857,7 @@ def test_a_barred_balloon_exports_its_location_bars(variant, display):
     box = cells["u0"].find("mxGeometry")
     assert box is not None
     w, h = float(box.get("width", 0)), float(box.get("height", 0))
-    sym = default_registry.for_unit(inst)
+    sym = default_registry.get("instrument", inst.variant)
     want = [float(y) / sym.height for y in re.findall(r'<line x1="[\d.]+" y1="([\d.]+)"', sym.svg)]
     assert len(want) == (1 if display == "central" else 2)
 
@@ -866,11 +873,15 @@ def test_a_barred_balloon_exports_its_location_bars(variant, display):
     )
 
     tag = cells["u0"]
-    # Letters and number spread to clear the bars between them.
-    pitch = re.fullmatch(
-        r'<div style="line-height:([\d.]+)px">LIC<br>101</div>', tag.get("value") or ""
-    )
-    assert pitch is not None and float(pitch[1]) >= 13 * h / sym.height
+    offset = tag.find("mxGeometry/mxPoint[@as='offset']")
+    if variant in ("sis", "logic", "interlock"):
+        # Each line in a box of its own, the pair centred near the bars.
+        pitch = re.fullmatch(_TWO_LINES.format("LIC", "101"), tag.get("value") or "")
+        assert pitch is not None and float(pitch[2]) >= 9 * h / sym.height
+        assert offset is not None and abs(float(offset.get("y", 0))) < 2 * h / sym.height
+    else:
+        # Letters and number spread to clear the bars between them.
+        assert "line-height" in (tag.get("value") or "")
 
 
 def test_only_the_balloons_are_drawn_opaque():
@@ -911,7 +922,7 @@ def test_a_trip_balloon_keeps_the_square_around_its_diamond(variant):
     # The square is the cell: it carries the tag and is draw.io's default vertex.
     assert "shape" not in _style(square)
     assert _style(square)["rounded"] == "0"
-    assert square.get("value") == '<div style="line-height:9.75px">Z<br>301</div>'
+    assert re.fullmatch(_TWO_LINES.format("Z", "301"), square.get("value") or "")
     assert _style(square)["fillColor"] == "#ffffff", "a balloon is opaque"
 
     # The diamond is inscribed in it, is scenery, and draws no second fill.
@@ -932,7 +943,7 @@ def test_a_trip_balloon_keeps_the_square_around_its_diamond(variant):
     plain.layout()
     bare = _cells(plain, check=False)
     assert _style(bare["u0"])["shape"] == "rhombus"
-    assert bare["u0"].get("value") == '<div style="line-height:9.75px">Z<br>302</div>'
+    assert re.fullmatch(_TWO_LINES.format("Z", "302"), bare["u0"].get("value") or "")
     assert "u0-in" not in bare
 
 

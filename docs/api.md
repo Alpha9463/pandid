@@ -398,10 +398,9 @@ or unit: `at=` how far along a line, `face=` which side of a unit. `display=`
 selects field, central or subsidiary presentation, drawn as no bar, one bar or
 two across every symbol; `variant=` selects the symbol: `"default"`,
 `"shared"`, `"computer"`, `"sis"`, `"logic"` or `"interlock"`. Each draws its
-letters over its number; a `"sis"`, `"logic"` or `"interlock"` diamond grows to
-fit them, and `fs.add_instrument("508", variant="interlock")` draws a bare
-number. `offset=` is the distance from the tap to the balloon's centre: 45 when
-omitted, plus half of what a diamond has grown.
+letters over its number. A `"sis"`, `"logic"` or `"interlock"` diamond letters a
+long tag smaller to fit, and larger again in a bigger `width=` and `height=`;
+`fs.add_instrument("508", variant="interlock")` draws a bare number.
 `fs.add_balloon(element)` gives a primary fitting its balloon.
 `function=` draws a function block touching the balloon at a clear corner,
 upper right first: `fs.add_instrument("FY", 101, acting_on=fv, function="I/P")`.

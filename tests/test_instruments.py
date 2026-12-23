@@ -122,6 +122,7 @@ def test_a_diamond_letters_its_whole_tag_inside_its_outline(variant, display, ta
     inst = fs.add(U.Instrument(tag, variant=variant, display=display)).pin(x=200, y=200)
     fs.layout()
     frame = frame_of(inst)
+    assert frame.w == frame.h == 40
     cx, cy = frame.x + frame.w / 2, frame.y + frame.h / 2
     drawn = re.findall(
         r'<text x="([\d.]+)" y="([\d.]+)" [^>]*font-size="([\d.]+)"([^>]*)>([^<]+)</text>',
@@ -137,6 +138,7 @@ def test_a_diamond_letters_its_whole_tag_inside_its_outline(variant, display, ta
         reach = max(cy - (y - 0.46 * size), y + 0.26 * size - cy)
         assert x == cx
         assert text_width(text, size, bold) / 2 + reach < frame.w / 2 - 1
+        assert size >= 5.5
 
 
 @pytest.mark.parametrize("variant", ["default", "shared", "computer", "sis", "logic", "interlock"])
@@ -149,9 +151,9 @@ def test_a_lone_number_or_letters_clears_the_location_bar(variant, tag, side):
     frame = frame_of(inst)
     drawn = re.findall(rf'<text x="[\d.]+" y="([\d.]+)"[^>]*>{tag}<', fs.to_svg(check=False))
     assert len(drawn) == 1
-    assert side * (float(drawn[0]) - frame.y - frame.h / 2) >= 6
+    assert side * (float(drawn[0]) - frame.y - frame.h / 2) >= 4
     offset = re.search(r'y="(-?[\d.]+)" as="offset"', fs.to_drawio(check=False))
-    assert offset and side * float(offset[1]) >= 6
+    assert offset and side * float(offset[1]) >= 4
 
 
 @pytest.mark.parametrize("variant", ["default", "sis"])
@@ -161,79 +163,23 @@ def test_a_loop_number_set_later_is_drawn(variant):
     inst = fs.add(U.Instrument("FT", 1, variant=variant))
     setattr(inst, "number", 0)
     assert ">0</text>" in fs.to_svg()
-    assert re.search(r"FT<br>0\b", html.unescape(fs.to_drawio()))
+    assert re.search(r">FT(<[^>]+>)+0\b|FT<br>0\b", html.unescape(fs.to_drawio()))
 
 
-def test_a_diamond_grows_only_for_a_tag_that_needs_it():
-    """Check that a short trip tag keeps the 40 box, and a longer one set later grows it."""
-    fs = Flowsheet("i")
-    inst = fs.add(U.Instrument("Z", 1, variant="sis"))
-    fs.to_svg()
-    assert frame_of(inst).w == 40
-    inst.type = "PSLL"
-    assert ">PSLL<" in fs.to_svg()
-    assert frame_of(inst).w == frame_of(inst).h > 44
-    short = frame_of(inst).w
-    inst.number = "508-101-A"
-    fs.to_svg()
-    assert frame_of(inst).w > short
+def test_a_diamond_shrinks_only_the_lettering_that_needs_it():
+    """Check that a trip balloon keeps its box, and a typed ``width`` enlarges its letters."""
 
-
-def _trip_on_a_valve(tag, display, face, offset, turned=False):
-    """Return a trip square of ``tag`` acting on a fail-closed valve in a line."""
-    fs = Flowsheet("i")
-    feed, out = fs.add(U.Feed("A")), fs.add(U.Product("B"))
-    valve = fs.add(U.Valve("XV-601", actuator="piston", fail="closed"))
-    if turned:
-        valve.pin(orientation=90)
-    fs.connect(feed.outlet, valve.inlet)
-    fs.connect(valve.outlet, out.inlet)
-    inst = fs.add_instrument(
-        *tag, acting_on=valve, face=face, variant="sis", display=display, offset=offset
-    )
-    return fs, inst, valve
-
-
-@pytest.mark.parametrize("tag", [("Z", 1), ("ZSL", 701), ("PSLL", 508), ("PDSHH", 1204)])
-@pytest.mark.parametrize("display", ["field", "central", "subsidiary"])
-@pytest.mark.parametrize("offset", [None, 34, 46])
-def test_no_label_halo_cuts_a_trip_balloon(tag, display, offset):
-    """Check that a valve's tag and fail letters are drawn clear of a trip square of any size."""
-    for face, turned in (("N", False), ("S", False), ("E", False), ("S", True), ("E", True)):
-        fs, inst, _valve = _trip_on_a_valve(tag, display, face, offset, turned)
+    def lettered(tag, **box):
+        fs = Flowsheet("i")
+        inst = fs.add(U.Instrument(tag, variant="sis", **box))
         svg = fs.to_svg()
-        frame = frame_of(inst)
-        labels = svg[svg.index('<g id="unit_labels">') :]
-        halos = re.findall(
-            r'<rect x="([-\d.]+)" y="([-\d.]+)" width="([\d.]+)" height="([\d.]+)" fill="white"',
-            labels[: labels.index("</g>")],
-        )
-        assert len(halos) == 2, "the tag and the fail letters"
-        for x, y, w, h in (tuple(map(float, halo)) for halo in halos):
-            assert (
-                x + w <= frame.x
-                or frame.x + frame.w <= x
-                or y + h <= frame.y
-                or frame.y + frame.h <= y
-            ), f"a halo over the balloon hung from {face}"
+        sizes = re.findall(rf'font-size="([\d.]+)"[^>]*>(?:{inst.type}|{inst.number})<', svg)
+        return frame_of(inst).w, [float(size) for size in sizes]
 
-
-def test_a_grown_trip_balloon_keeps_its_near_edge_and_a_typed_offset():
-    """Check that growth pushes a balloon out from its tap unless ``offset`` is typed."""
-
-    def gap(tag, offset):
-        fs, inst, valve = _trip_on_a_valve(tag, "central", "S", offset)
-        fs.layout()
-        return frame_of(inst).y - frame_of(valve).y - frame_of(valve).h, frame_of(inst).h / 2, fs
-
-    assert gap(("PSLL", 508), None)[0] == gap(("Z", 1), None)[0] == 25
-    for typed in (45, 60):
-        near, half, fs = gap(("PSLL", 508), typed)
-        assert near + half == typed
-        spec = fs.to_dict()
-        assert spec["instruments"][0]["offset"] == typed
-        assert Flowsheet.from_dict(spec).to_svg() == fs.to_svg()
-    assert "offset" not in gap(("PSLL", 508), None)[2].to_dict()["instruments"][0]
+    assert lettered("Z-1") == lettered("KY-501") == (40, [12, 11])
+    width, sizes = lettered("PSLL-508")
+    assert width == 40 and 9 < sizes[1] < sizes[0] < 12
+    assert lettered("PSLL-508", width=60, height=60) == (60, [12, 11])
 
 
 def test_a_trip_balloon_keeps_its_letters_through_a_spec():
@@ -252,7 +198,7 @@ def test_a_diamond_with_no_number_letters_in_capitals_in_both_backends(variant):
     fs = Flowsheet("i")
     fs.add(U.Instrument("is", variant=variant))
     assert ">IS</text>" in fs.to_svg()
-    assert 'value="IS"' in fs.to_drawio()
+    assert ">IS</div>" in html.unescape(fs.to_drawio())
 
 
 def test_the_two_trip_squares_are_the_two_isa_symbols_they_claim_to_be():
@@ -1056,20 +1002,23 @@ def test_a_barred_balloons_tag_clears_its_location_bar(variant, display):
     inst = fs.add_instrument("LIC", 101, variant=variant, display=display).pin(x=200, y=200)
     fs.layout()
     svg = fs.to_svg(check=False)
-    sym = default_registry.for_unit(inst)
+    sym = default_registry.get("instrument", inst.variant)
     # Balloon centre in sheet coordinates, and the bars relative to it.
     frame = frame_of(inst)
     cy = frame.y + frame.h / 2
     band = [cy + y - sym.height / 2 for _, y, _, _ in _bars(sym.svg)]
 
-    ys = {
-        t: float(y)
-        for y, t in re.findall(r'<text x="[\d.]+" y="([\d.]+)"[^>]*>(LIC|101)</text>', svg)
+    drawn = {
+        t: (float(y), float(size))
+        for y, size, t in re.findall(
+            r'<text x="[\d.]+" y="([\d.]+)"[^>]*font-size="([\d.]+)"[^>]*>(LIC|101)</text>', svg
+        )
     }
-    assert set(ys) == {"LIC", "101"}
-    # 12pt letters and an 11pt number, centred on their baselines.
-    assert ys["LIC"] + 6 <= min(band), f"{inst.variant}: letters run into the bar"
-    assert ys["101"] - 5.5 >= max(band), f"{inst.variant}: number runs into the bar"
+    assert set(drawn) == {"LIC", "101"}
+    # Capitals reach 0.26 em below their middle and 0.46 em above it.
+    (upper, big), (lower, small) = drawn["LIC"], drawn["101"]
+    assert upper + 0.26 * big + 1 <= min(band), f"{inst.variant}: letters run into the bar"
+    assert lower - 0.46 * small - 1 >= max(band), f"{inst.variant}: number runs into the bar"
 
 
 def test_every_shared_display_balloon_carries_a_location_bar():

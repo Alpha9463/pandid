@@ -72,7 +72,7 @@ def test_the_block_meets_every_balloon_outline_at_a_corner(variant):
     (block,) = _blocks(fs.to_svg(check=False))
     x, y, _w, h, text = block
     assert text == "Σ"
-    outline = _collect_segments(default_registry.for_unit(fy).svg)
+    outline = _collect_segments(default_registry.get("instrument", fy.variant).svg)
     corner = (x - frame.x, y + h - frame.y)
     assert _nearest_distance(corner, outline) <= 1.5
     assert corner[0] > frame.w / 2 and corner[1] < frame.h / 2

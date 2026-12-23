@@ -1115,63 +1115,30 @@ def location_bars(balloon: Symbol, name: str,
     return replace(balloon, svg=svg.removesuffix("</g>") + lines + "</g>")
 
 
-# Trip and logic balloons, sized to their tags.
-
-# Outline drawn for each symbol type: a diamond in a square, or a bare
-# diamond.
-_LOGIC_OUTLINES = {"sis": "sis", "logic": "sis", "interlock": "interlock"}
-
-# Heights of the letters and the loop number from the balloon's centre,
-# by display.
-_LOGIC_LETTERING = {"field": (-4.25, 5.5), "central": (-6.0, 7.0), "subsidiary": (-8.0, 8.0)}
+# Lettering of the balloons, and of the diamonds of the trip and logic
+# ones, whose text is fitted to them.
 
 # Font size of a loop number.
 _LOOP_TYPE = 11.0
 
-# Half the diagonal of the smallest diamond.
-_LOGIC_HALF = 19.0
+# Heights of capitals above and below the middle of their line, and
+# their sum, in ems.
+_CAP_ABOVE, _CAP_BELOW, _CAP_HEIGHT = 0.46, 0.26, 0.72
 
+# Reach of a diamond's lettering: |x| + |y| from its centre, inside the
+# outline. This and the lengths below are for a balloon 40 across.
+_DIAMOND_REACH = 18.0
 
-@lru_cache(maxsize=None)
-def logic_symbol(outline: str, display: str = "field", half: float = _LOGIC_HALF) -> Symbol:
-    """Return a trip or logic balloon, its ports on the diamond's vertices.
+# Smallest font size a diamond's lettering is fitted down to.
+_DIAMOND_TYPE_MIN = 5.5
 
-    Parameters
-    ----------
-    outline : str
-        ``"sis"`` for a diamond in a square, ``"interlock"`` for a bare
-        diamond.
-    display : str, default="field"
-        ``"field"``, or ``"central"`` or ``"subsidiary"`` for one
-        location bar or a pair 4 apart (ISO 15519-2 Table 1).
-    half : float, default=19
-        Half the diamond's diagonal.
+# Space between the letters and the number in a diamond without a
+# location bar, and the letters' baseline there, below the centre.
+_DIAMOND_LEADING, _DIAMOND_BASELINE = 1.6, -1.1
 
-    Returns
-    -------
-    Symbol
-        The balloon.
-    """
-    mid, far = half + 1, 2 * half + 1
-    points = ((mid, 1.0), (far, mid), (mid, far), (1.0, mid))
-    square = outline == "sis"
-    name = outline if display == "field" else f"{outline}_{display}"
-    suffix = "" if half == _LOGIC_HALF else f"_D{half:g}"
-    svg = (f'<g id="sym_instrument_{name}{suffix}">'
-           + (f'<rect x="1" y="1" width="{2 * half:g}" height="{2 * half:g}" fill="white" '
-              f'stroke="black" stroke-width="2"/>' if square else "")
-           + f'<polygon points="{" ".join(f"{x:g},{y:g}" for x, y in points)}" '
-             f'fill="{"none" if square else "white"}" stroke="black" stroke-width="2"/>')
-    # A subsidiary display's bars end on a bare diamond's narrower sides.
-    inset = 1.0 if square or display == "central" else 3.0
-    bars = {"field": (), "central": (mid,), "subsidiary": (mid - 2, mid + 2)}[display]
-    svg += "".join(f'<line x1="{inset:g}" y1="{y:g}" x2="{2 * mid - inset:g}" y2="{y:g}" '
-                   f'stroke="black" stroke-width="2"/>' for y in bars)
-    return Symbol(
-        svg=svg + "</g>", width=2 * mid, height=2 * mid,
-        ports={"pv": (mid, far), "sig_in": (1.0, mid), "sig_out": (far, mid)},
-        rim=() if square else points,
-        label_pos="center", id_suffix=suffix, stretchable=False, trim=True)
+# Clear height either side of the centre of a diamond with location
+# bars, by display.
+_DIAMOND_BAR_CLEAR = {"central": 1.6, "subsidiary": 3.5}
 
 
 def balloon_tag(unit) -> "tuple[str, str]":
@@ -1194,17 +1161,18 @@ def balloon_tag(unit) -> "tuple[str, str]":
     return letters.upper(), "" if number is None else str(number)
 
 
-def logic_lettering(unit) -> "list[tuple[str, float, float, bool]]":
-    """Return the lines lettered in a trip or logic balloon.
+def diamond_lettering(unit) -> "list[tuple[str, float, float, bool]]":
+    """Return the lines lettered in a trip or logic balloon's diamond.
 
-    The letters go in the upper half of the diamond and the loop number
-    in the lower half (ISO 15519-2 5.1.2). One of them alone is centred,
-    or keeps its half where a location bar crosses the centre.
+    The letters go over the loop number (ISO 15519-2 5.1.2), either side
+    of any location bars; one of them alone is centred without bars. A
+    line too wide for the diamond is lettered smaller, down to
+    ``_DIAMOND_TYPE_MIN``.
 
     Parameters
     ----------
-    unit : Instrument
-        Balloon.
+    unit : Unit
+        Balloon, laid out.
 
     Returns
     -------
@@ -1212,46 +1180,55 @@ def logic_lettering(unit) -> "list[tuple[str, float, float, bool]]":
         Each line's text, height from the balloon's centre, font size
         and whether it is bold.
     """
-    letters, number = balloon_tag(unit)
-    above, below = _LOGIC_LETTERING[unit.display]
-    if unit.display == "field" and not (letters and number):
-        above = below = 0.0
-    lines = [(letters, above, _TAG_TYPE, True), (number, below, _LOOP_TYPE, False)]
-    return [line for line in lines if line[0]]
-
-
-def _logic_balloon(outline: str, display: str, unit) -> Symbol:
-    """Return a trip or logic balloon large enough for its tag.
-
-    The diamond grows in steps of 2 until every corner of the lettering
-    is inside its outline.
-
-    Parameters
-    ----------
-    outline : str
-        ``"sis"`` or ``"interlock"``.
-    display : str
-        Where the reading is available.
-    unit : Instrument
-        Balloon.
-
-    Returns
-    -------
-    Symbol
-        The sized balloon, or the registered drawing where it is not
-        the package's own.
-    """
     from pandid.render.furniture import text_width
 
-    registered = default_registry.get("instrument", unit.variant)
-    if registered is not logic_symbol(outline, display):
-        return registered
-    # Capitals centred on dy reach 0.46 em above it and 0.26 em below.
-    need = max((text_width(text, size, bold=bold) / 2
-                + max(0.46 * size - dy, 0.26 * size + dy)
-                for text, dy, size, bold in logic_lettering(unit)), default=0.0) + _SQ2
-    return logic_symbol(outline, display,
-                        _LOGIC_HALF + 2 * max(0, math.ceil((need - _LOGIC_HALF) / 2)))
+    letters, number = balloon_tag(unit)
+    grown = min(unit.frame.w, unit.frame.h) / 40
+    reach, leading, baseline = (grown * length for length in (
+        _DIAMOND_REACH, _DIAMOND_LEADING, _DIAMOND_BASELINE))
+    display = getattr(unit, "display", "field")
+    clear = grown * _DIAMOND_BAR_CLEAR[display] if display in _DIAMOND_BAR_CLEAR else None
+    lines = [(text, size, bold, text_width(text, size, bold=bold) / 2)
+             for text, size, bold in ((letters, _TAG_TYPE, True), (number, _LOOP_TYPE, False))
+             if text]
+
+    def fitted(size: float, scale: float) -> float:
+        """Return a font size scaled down to fit, never up.
+
+        Parameters
+        ----------
+        size : float
+            Nominal font size.
+        scale : float
+            Largest scale that fits.
+
+        Returns
+        -------
+        float
+            Font size, to a tenth.
+        """
+        return min(size, max(_DIAMOND_TYPE_MIN, math.floor(size * scale * 10) / 10))
+
+    if clear is None and len(lines) == 2:
+        # Both lines take one scale, and the pair moves up or down until
+        # each is inside the diamond.
+        upper, lower = (half + _CAP_HEIGHT * size for _text, size, _bold, half in lines)
+        scale = min(1.0, (2 * reach - leading) / (upper + lower))
+        base = max(scale * upper - reach,
+                   min(baseline, reach - leading - scale * lower))
+        above, below = fitted(_TAG_TYPE, scale), fitted(_LOOP_TYPE, scale)
+        return [(letters, base - _CAP_BELOW * above, above, True),
+                (number, base + leading + _CAP_ABOVE * below, below, False)]
+    out = []
+    for text, size, bold, half in lines:
+        if clear is None:
+            size = fitted(size, reach / (half + _CAP_ABOVE * size))
+            dy = 0.0
+        else:
+            size = fitted(size, (reach - clear) / (half + _CAP_HEIGHT * size))
+            dy = -clear - _CAP_BELOW * size if bold else clear + _CAP_ABOVE * size
+        out.append((text, dy, size, bold))
+    return out
 
 
 # Faces in drawing order.
@@ -2769,9 +2746,6 @@ _BUILT_TO_SIZE: "dict[tuple[str, str | None], Callable[..., Symbol]]" = {
     ("tank", None): lambda unit: unit.symbol(),
     ("vessel", None): lambda unit: unit.symbol(),
     ("evaporator", None): lambda unit: unit.symbol(),
-    **{("instrument", shape if display == "field" else f"{shape}_{display}"):
-       partial(_logic_balloon, outline, display)
-       for shape, outline in _LOGIC_OUTLINES.items() for display in _LOGIC_LETTERING},
 }
 
 
@@ -6369,19 +6343,38 @@ class SymbolRegistry:
                  (1.0, 22.0)),
             trim=True)
         self.register("instrument", _computer, "computer")
-        # ISA-5.1 trip and logic symbols, at the size a short tag needs.
-        # A logic square is the sis symbol under a second name.
-        for shape, outline in _LOGIC_OUTLINES.items():
-            for display in _LOGIC_LETTERING:
-                self.register("instrument", logic_symbol(outline, display),
-                              shape if display == "field" else f"{shape}_{display}")
-        # Location bars (ISO 15519-2 Table 1) on the square and the
-        # hexagon, each ending on the outline: a subsidiary display's
-        # pair is 6 apart.
+        # ISA-5.1 trip and logic symbols. Ports sit on the diamond's
+        # vertices.
+        _logic_ports = {'pv': (20.0, 39.0), 'sig_in': (1.0, 20.0), 'sig_out': (39.0, 20.0)}
+        # One Symbol under two names.
+        _sis = Symbol(
+            svg='<g id="sym_instrument_sis">'
+                '<rect x="1" y="1" width="38" height="38" fill="white" stroke="black" stroke-width="2"/>'
+                '<polygon points="20,1 39,20 20,39 1,20" fill="none" stroke="black" stroke-width="2"/>'
+                '</g>',
+            width=40.0, height=40.0, label_pos="center", stretchable=False,
+            ports=_logic_ports, trim=True)
+        self.register("instrument", _sis, "sis")
+        self.register("instrument", _sis, "logic")
+        _interlock = Symbol(
+            svg='<g id="sym_instrument_interlock">'
+                '<polygon points="20,1 39,20 20,39 1,20" fill="white" stroke="black" stroke-width="2"/>'
+                '</g>',
+            width=40.0, height=40.0, label_pos="center", stretchable=False,
+            ports=_logic_ports, rim=((20.0, 1.0), (39.0, 20.0), (20.0, 39.0), (1.0, 20.0)),
+            trim=True)
+        self.register("instrument", _interlock, "interlock")
+        # Location bars (ISO 15519-2 Table 1) on the other outlines, each
+        # ending on the outline: a subsidiary display's pair 6 apart, or 4
+        # on a diamond.
         for outline, shapes, central, subsidiary in (
             (_shared, ("shared",), None, ((19.0, 2.0, 42.0), (25.0, 2.0, 42.0))),
             (_computer, ("computer",), ((22.0, 1.0, 43.0),),
              ((19.0, 2.58, 41.42), (25.0, 2.58, 41.42))),
+            (_sis, ("sis", "logic"), ((20.0, 1.0, 39.0),),
+             ((18.0, 1.0, 39.0), (22.0, 1.0, 39.0))),
+            (_interlock, ("interlock",), ((20.0, 1.0, 39.0),),
+             ((18.0, 3.0, 37.0), (22.0, 3.0, 37.0))),
         ):
             for display, bars in (("central", central), ("subsidiary", subsidiary)):
                 if bars is not None:
