@@ -9,9 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `BlindFlange`, `Cap`, `Plug` and `HoseConnection` close a free nozzle or
-  line end: `fs.add(BlindFlange(), on=vessel.in_2)` draws the fitting on that
-  nozzle, in SVG and draw.io, and keeps it in the spec.
+- `BlindFlange`, `Cap`, `Plug`, `HoseConnection` and `SamplePoint` close a
+  free nozzle or line end: `fs.add(BlindFlange(), on=vessel.in_2)` draws the
+  fitting on that nozzle, in SVG and draw.io, and keeps it in the spec. A name
+  given, as in `SamplePoint("AP-101")`, is drawn beside the fitting as its tag.
 - `line.mark("battery limit" | "limit of supply" | "tie-in" | "spec break",
   at=...)` marks a point of a line, drawn in SVG and draw.io and kept in the
   spec; a limit is drawn as ISO 10628-1 Figure 7 shows it.
