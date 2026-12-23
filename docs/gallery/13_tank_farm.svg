@@ -373,13 +373,17 @@
     <text x="900.0" y="276.0" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="middle" dominant-baseline="middle">LSHH</text>
     <text x="900.0" y="290.0" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">612</text>
     <use href="#sym_instrument_sis" x="562" y="203" width="40.0" height="40.0" />
-    <text x="582.0" y="230.0" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">1</text>
+    <text x="582.0" y="218.75" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="middle" dominant-baseline="middle">Z</text>
+    <text x="582.0" y="228.5" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">1</text>
     <use href="#sym_instrument_sis" x="880" y="198" width="40.0" height="40.0" />
-    <text x="900.0" y="225.0" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">1</text>
+    <text x="900.0" y="213.75" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="middle" dominant-baseline="middle">Z</text>
+    <text x="900.0" y="223.5" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">1</text>
     <use href="#sym_instrument_sis" x="242.25" y="203.5" width="40.0" height="40.0" />
-    <text x="262.25" y="230.5" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">1</text>
+    <text x="262.25" y="219.25" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="middle" dominant-baseline="middle">Z</text>
+    <text x="262.25" y="229.0" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">1</text>
     <use href="#sym_instrument_sis" x="492.25" y="143.5" width="40.0" height="40.0" />
-    <text x="512.25" y="170.5" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">1</text>
+    <text x="512.25" y="159.25" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="middle" dominant-baseline="middle">Z</text>
+    <text x="512.25" y="169.0" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">1</text>
     <use href="#sym_instrument" x="1238" y="250.5" width="44.0" height="44.0" />
     <text x="1260.0" y="268.5" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="middle" dominant-baseline="middle">PT</text>
     <text x="1260.0" y="282.5" font-family="sans-serif" font-size="11" text-anchor="middle" dominant-baseline="middle">603</text>

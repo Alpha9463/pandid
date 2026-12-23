@@ -850,7 +850,7 @@ def test_a_barred_balloon_exports_its_location_bars(variant, display):
     box = cells["u0"].find("mxGeometry")
     assert box is not None
     w, h = float(box.get("width", 0)), float(box.get("height", 0))
-    sym = default_registry.get("instrument", inst.variant)
+    sym = default_registry.for_unit(inst)
     want = [float(y) / sym.height for y in re.findall(r'<line x1="[\d.]+" y1="([\d.]+)"', sym.svg)]
     assert len(want) == (1 if display == "central" else 2)
 
@@ -866,13 +866,11 @@ def test_a_barred_balloon_exports_its_location_bars(variant, display):
     )
 
     tag = cells["u0"]
-    offset = tag.find("mxGeometry/mxPoint[@as='offset']")
-    if variant in ("sis", "logic", "interlock"):
-        # The number alone, moved down under the bars.
-        assert offset is not None and float(offset.get("y", 0)) >= 7 * h / sym.height
-    else:
-        # Letters and number spread to clear the bars between them.
-        assert "line-height" in (tag.get("value") or "")
+    # Letters and number spread to clear the bars between them.
+    pitch = re.fullmatch(
+        r'<div style="line-height:([\d.]+)px">LIC<br>101</div>', tag.get("value") or ""
+    )
+    assert pitch is not None and float(pitch[1]) >= 13 * h / sym.height
 
 
 def test_only_the_balloons_are_drawn_opaque():
@@ -910,10 +908,10 @@ def test_a_trip_balloon_keeps_the_square_around_its_diamond(variant):
     fs.layout()
     cells = _cells(fs, check=False)
     square, diamond = cells["u0"], cells["u0-in"]
-    # The square is the cell: it carries the number and is draw.io's default vertex.
+    # The square is the cell: it carries the tag and is draw.io's default vertex.
     assert "shape" not in _style(square)
     assert _style(square)["rounded"] == "0"
-    assert square.get("value") == "301"
+    assert square.get("value") == '<div style="line-height:9.75px">Z<br>301</div>'
     assert _style(square)["fillColor"] == "#ffffff", "a balloon is opaque"
 
     # The diamond is inscribed in it, is scenery, and draws no second fill.
@@ -934,7 +932,7 @@ def test_a_trip_balloon_keeps_the_square_around_its_diamond(variant):
     plain.layout()
     bare = _cells(plain, check=False)
     assert _style(bare["u0"])["shape"] == "rhombus"
-    assert bare["u0"].get("value") == "302"
+    assert bare["u0"].get("value") == '<div style="line-height:9.75px">Z<br>302</div>'
     assert "u0-in" not in bare
 
 

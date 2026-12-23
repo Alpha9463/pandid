@@ -135,6 +135,8 @@ _LAYOUT_INPUTS = frozenset(
         "_large_end",
         "_normal_position",
         "reference",
+        "type",
+        "number",
     }
 )
 

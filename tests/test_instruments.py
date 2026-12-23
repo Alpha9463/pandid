@@ -1,6 +1,7 @@
 """Check instrument balloons: tags, attachment, placement and signal lines."""
 
 import math
+import re
 import warnings
 from collections.abc import Callable
 
@@ -109,11 +110,54 @@ def test_balloon_draws_bare_number_not_the_whole_tag():
     assert ">FT-303<" not in svg
 
 
-def test_interlock_square_carries_only_its_number():
+@pytest.mark.parametrize("variant", ["sis", "logic", "interlock"])
+@pytest.mark.parametrize("display", ["field", "central", "subsidiary"])
+@pytest.mark.parametrize("tag", ["Z-1", "I-12", "ZSL-701", "PSLL-508", "PDSHH-1204", "508", "ESD"])
+def test_a_diamond_letters_its_whole_tag_inside_its_outline(variant, display, tag):
+    """Check that a trip balloon draws its letters and number, each inside the diamond."""
+    from pandid.render.furniture import text_width
+
     fs = Flowsheet("i")
-    fs.add_instrument("I", 2, variant="logic")
-    svg = fs.to_svg()
-    assert ">2<" in svg and ">I<" not in svg
+    inst = fs.add(U.Instrument(tag, variant=variant, display=display)).pin(x=200, y=200)
+    fs.layout()
+    frame = frame_of(inst)
+    cx, cy = frame.x + frame.w / 2, frame.y + frame.h / 2
+    drawn = re.findall(
+        r'<text x="([\d.]+)" y="([\d.]+)" [^>]*font-size="([\d.]+)"([^>]*)>([^<]+)</text>',
+        fs.to_svg(check=False),
+    )
+    lines = [(float(x), float(y), float(z), "bold" in b, t) for x, y, z, b, t in drawn]
+    wanted = [part for part in (inst.type, inst.number) if part]
+    assert [t for _, _, _, _, t in lines if t in wanted] == wanted
+    for x, y, size, bold, text in lines:
+        if text not in wanted:
+            continue
+        # The corners of the capitals, inside |x| + |y| = half the diagonal.
+        reach = max(cy - (y - 0.46 * size), y + 0.26 * size - cy)
+        assert x == cx
+        assert text_width(text, size, bold) / 2 + reach < frame.w / 2 - 1
+
+
+def test_a_diamond_grows_only_for_a_tag_that_needs_it():
+    """Check that a short trip tag keeps the 40 box, and a longer one set later grows it."""
+    fs = Flowsheet("i")
+    inst = fs.add(U.Instrument("Z", 1, variant="sis"))
+    fs.layout()
+    assert frame_of(inst).w == 40
+    inst.type = "PSLL"
+    fs.layout()
+    assert frame_of(inst).w == frame_of(inst).h > 44
+    assert ">PSLL<" in fs.to_svg()
+
+
+def test_a_trip_balloon_keeps_its_letters_through_a_spec():
+    """Check that a spec carries a trip balloon's letters and draws the same sheet."""
+    fs = Flowsheet("i")
+    fs.add_instrument("PSLL", 508, variant="sis").pin(x=200, y=200)
+    spec = fs.to_dict()
+    assert spec["instruments"][0]["type"] == "PSLL"
+    assert fs.instrument_index()[0]["tag"] == "PSLL-508"
+    assert Flowsheet.from_dict(spec).to_svg() == fs.to_svg()
 
 
 @pytest.mark.parametrize("variant", ["sis", "interlock"])
@@ -880,7 +924,6 @@ def test_balloon_ports_have_no_face_of_their_own_but_equipment_nozzles_do():
 
 
 _BALLOON_TYPES = ("default", "shared", "computer", "sis", "logic", "interlock")
-_DIAMONDS = ("sis", "logic", "interlock")
 
 
 def _bars(svg: str) -> list[tuple[float, float, float, float]]:
@@ -927,7 +970,7 @@ def test_a_barred_balloons_tag_clears_its_location_bar(variant, display):
     inst = fs.add_instrument("LIC", 101, variant=variant, display=display).pin(x=200, y=200)
     fs.layout()
     svg = fs.to_svg(check=False)
-    sym = default_registry.get("instrument", inst.variant)
+    sym = default_registry.for_unit(inst)
     # Balloon centre in sheet coordinates, and the bars relative to it.
     frame = frame_of(inst)
     cy = frame.y + frame.h / 2
@@ -937,10 +980,9 @@ def test_a_barred_balloons_tag_clears_its_location_bar(variant, display):
         t: float(y)
         for y, t in re.findall(r'<text x="[\d.]+" y="([\d.]+)"[^>]*>(LIC|101)</text>', svg)
     }
-    # A diamond carries the number alone.
-    assert set(ys) == ({"101"} if variant in _DIAMONDS else {"LIC", "101"})
+    assert set(ys) == {"LIC", "101"}
     # 12pt letters and an 11pt number, centred on their baselines.
-    assert ys.get("LIC", 0) + 6 <= min(band), f"{inst.variant}: letters run into the bar"
+    assert ys["LIC"] + 6 <= min(band), f"{inst.variant}: letters run into the bar"
     assert ys["101"] - 5.5 >= max(band), f"{inst.variant}: number runs into the bar"
 
 

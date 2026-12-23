@@ -193,6 +193,10 @@ These are removed in 0.4.0.
 
 ### Fixed
 
+- A `sis`, `logic` or `interlock` balloon draws its letters over its number,
+  `PSLL` over `508`, where it drew the number alone, and grows where the tag
+  needs the room. `fs.add_instrument("508", variant="interlock")` still draws
+  a bare number.
 - A shared display's square in the field,
   `Instrument("FI", 301, variant="shared", display="field")`, is drawn without
   the central bar, and its spec reads back in the field.

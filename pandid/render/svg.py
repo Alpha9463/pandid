@@ -18,7 +18,8 @@ from pandid.render.escape import escaped, fmt, ident
 from pandid.render.pipe_marks import pipe_marks
 from pandid.render.line_markers import MARKER_TYPE, line_markers
 from pandid.render.symbols import (ARROWHEAD, _STROKE, _TAG_TYPE, closed_marking,
-                                   default_registry, fail_marking, wears_arrowhead)
+                                   default_registry, fail_marking, logic_lettering,
+                                   wears_arrowhead)
 from pandid.render.weights import LineWeight, M
 from pandid.route_geometry import stream_polyline
 from pandid.streams import PROCESS_KINDS, SIGNAL_KINDS as _SIGNAL_KINDS
@@ -4703,8 +4704,6 @@ class SvgRenderer:
     def _draw_instrument_tag(self, u, x, y, u_width, u_height):
         """Return the balloon lettering: letters over loop number.
 
-        A diamond carries the number alone.
-
         Parameters
         ----------
         u : Instrument
@@ -4725,12 +4724,10 @@ class SvgRenderer:
         cx, cy = x + u_width / 2, y + u_height / 2
         display = getattr(u, "display", "field")
         if getattr(u, "symbol_type", variant) in _DIAMOND_BALLOONS:
-            # The number goes in the lower half of the diamond, under the
-            # bars of a subsidiary display.
-            dy = 8 if display == "subsidiary" else 7
             return [f'    <text x="{cx}" y="{cy + dy}" font-family="sans-serif" '
-                    f'font-size="11" text-anchor="middle" '
-                    f'dominant-baseline="middle">{escaped(bot or top.upper())}</text>']
+                    f'font-size="{size:g}" ' + 'font-weight="bold" ' * bold
+                    + f'text-anchor="middle" dominant-baseline="middle">{escaped(text)}</text>'
+                    for text, dy, size, bold in logic_lettering(u)]
         if not top:
             return [f'    <text x="{cx}" y="{cy}" font-family="sans-serif" '
                     f'font-size="{_TAG_TYPE:g}" text-anchor="middle" '
