@@ -354,12 +354,12 @@ def find_path(
     horizontal_tracks: Optional[List[float]] = None
     vertical_tracks: Optional[List[float]] = None
 
-    queue: list[
-        tuple[float, float, int, tuple[float, float], Optional[str], list[tuple[float, float]]]
-    ] = []
-    heapq.heappush(queue, (0, 0, 0, start, start_dir, [start]))
+    # Each state links to the state it was reached from.
+    queue: List[Tuple[float, float, int, Tuple[float, float], Optional[str], Optional[tuple]]] = []
+    heapq.heappush(queue, (0, 0, 0, start, start_dir, None))
 
-    visited: Dict[Tuple[Tuple[float, float], Optional[str]], float] = {}
+    # Cheapest cost each state was queued at.
+    best: Dict[Tuple[Tuple[float, float], Optional[str]], float] = {(start, start_dir): 0.0}
 
     counter = 1
 
@@ -373,15 +373,18 @@ def find_path(
                 f"suspect a coordinate that does not compare, or a cost that "
                 f"keeps falling."
             )
-        _, g, _, current, cur_dir, path = heapq.heappop(queue)
+        _, g, _, current, cur_dir, parent = heapq.heappop(queue)
 
         if current == goal:
-            return path
+            path = [current]
+            while parent is not None:
+                node, parent = parent
+                path.append(node)
+            return path[::-1]
 
-        state_key = (current, cur_dir)
-        if state_key in visited and visited[state_key] <= g:
+        if best[(current, cur_dir)] < g:
             continue
-        visited[state_key] = g
+        link = (current, parent)
 
         for neighbor in graph.edges.get(current, []):
             ndir = get_dir(current, neighbor)
@@ -456,9 +459,14 @@ def find_path(
                 elif crossing_index is not None:
                     cost += CROSSING_PENALTY * crossing_index.crosses(goal, _AXIS[goal_dir])
 
+            seen = best.get((neighbor, ndir))
+            if seen is not None and seen <= cost:
+                continue
+            best[(neighbor, ndir)] = cost
+
             h = heuristic(neighbor, goal, bend_cost, goal_dir)
 
             counter += 1
-            heapq.heappush(queue, (cost + h, cost, counter, neighbor, ndir, path + [neighbor]))
+            heapq.heappush(queue, (cost + h, cost, counter, neighbor, ndir, link))
 
     return []

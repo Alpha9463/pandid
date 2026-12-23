@@ -389,7 +389,8 @@ def _flaws(fs: "Flowsheet", full: bool = False) -> "Counter[str]":
 
     from pandid.layout.attach import stream_path
     from pandid.layout.compact import covered
-    from pandid.layout.conflicts import _BODY_TOL, boxes_overlap, segment_crosses_box
+    from pandid.layout.conflicts import (_BODY_TOL, bounds, boxes_overlap, polyline_crosses_box,
+                                         segment_crosses_box)
     from pandid.portgeom import COMPASS, resolve_port, unit_box
     from pandid.render.svg import tap_lines, tap_route
 
@@ -414,23 +415,6 @@ def _flaws(fs: "Flowsheet", full: bool = False) -> "Counter[str]":
         dx, dy = other[0] - nozzle[0], other[1] - nozzle[1]
         return abs(dx * ny - dy * nx) < 1e-6 and dx * nx + dy * ny >= 0.0
 
-    def crosses(points: list, box: _Box) -> bool:
-        """Return whether a polyline crosses a box.
-
-        Parameters
-        ----------
-        points : list
-            Polyline points.
-        box : _Box
-            Box to test.
-
-        Returns
-        -------
-        bool
-            True if any segment crosses the box.
-        """
-        return any(segment_crosses_box(a, b, box) for a, b in zip(points, points[1:]))
-
     flaws = Counter(i.code for i in fs._findings(notes=False)
                     if i.code not in ("unit-off-sheet", "tap-crosses-unit"))
     halos = _halos(fs)
@@ -439,20 +423,23 @@ def _flaws(fs: "Flowsheet", full: bool = False) -> "Counter[str]":
                                for _, box in boxes for h in halos)
     drawn = [s for s in fs.streams if s.route is not None]
     lines = [stream_path(s) for s in drawn]
-    flaws["line-through-tag"] = sum(crosses(points, h) for points in lines for h in halos)
+    flaws["line-through-tag"] = sum(polyline_crosses_box(points, h)
+                                    for points in lines for h in halos)
+    hosted = [(u, box, getattr(u, "host", None)) for u, box in boxes]
     # A line meets its own unit at a nozzle that may sit inside the box,
     # and leaves it straight out of the nozzle's face.
     flaws["line-through-unit"] = sum(
-        segment_crosses_box(a, b, box) for s, points in zip(drawn, lines)
+        segment_crosses_box(a, b, box) for s, points in zip(drawn, lines) if points
+        for around in (bounds(points),)
+        for u, box, host in hosted if host is not s and boxes_overlap(around, box)
         for k, (a, b) in enumerate(zip(points, points[1:]))
-        for u, box in boxes if getattr(u, "host", None) is not s
-        and not (k == 0 and u is s.source.owner and outward(s.source, a, b))
+        if not (k == 0 and u is s.source.owner and outward(s.source, a, b))
         and not (k == len(points) - 2 and u is s.dest.owner and outward(s.dest, b, a)))
     taps = [(inst, tap_route(inst, tap, centre)) for inst, tap, centre in tap_lines(fs)]
     for inst, route in taps:
-        flaws["tap-through-unit"] += sum(crosses(route, box) for u, box in boxes
+        flaws["tap-through-unit"] += sum(polyline_crosses_box(route, box) for u, box in boxes
                                          if u is not inst and u is not inst.host)
-        flaws["tap-through-tag"] += sum(crosses(route, h) for h in halos)
+        flaws["tap-through-tag"] += sum(polyline_crosses_box(route, h) for h in halos)
     runs = [(k, a, b) for k, points in enumerate(lines + [route for _, route in taps])
             for a, b in (_straight_runs(points) if full else zip(points, points[1:]))]
     flaws["line-on-line"] = sum(
