@@ -287,13 +287,27 @@ def _score(fs: "Flowsheet") -> tuple[Counter[str], set[int]]:
     """
     from pandid.layout.control import _flaws, _taps_off
 
+    return _flaws(fs) + _line_counts(fs), _taps_off(fs)
+
+
+def _line_counts(fs: "Flowsheet") -> Counter[str]:
+    """Return the crossings, bends and fallback routes drawn.
+
+    Parameters
+    ----------
+    fs : Flowsheet
+        Routed sheet.
+
+    Returns
+    -------
+    Counter[str]
+        ``crossings``, ``bends`` and ``fallback``.
+    """
     drawn = [s for s in fs.streams if s.route is not None
              and s.source.owner.frame is not None and s.dest.owner.frame is not None]
     paths = [stream_polyline(s) for s in drawn]
-    return (_flaws(fs) + Counter(crossings=crossing_count(paths),
-                                 bends=sum(map(real_bends, paths)),
-                                 fallback=sum(bool(s.route and s.route.used_fallback)
-                                              for s in drawn)), _taps_off(fs))
+    return Counter(crossings=crossing_count(paths), bends=sum(map(real_bends, paths)),
+                   fallback=sum(bool(s.route and s.route.used_fallback) for s in drawn))
 
 
 def _tangled(lines: list[list[Point]]) -> bool:

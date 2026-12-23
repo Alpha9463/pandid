@@ -126,6 +126,22 @@ def test_a_flow_loop_taps_the_line_upstream_of_its_valve() -> None:
     assert misread_taps(fs) == []
 
 
+def test_a_sheet_with_no_misread_tap_is_drawn_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Try no spot where every tap is clear, and one where the first clears it."""
+    redraw, tried = Flowsheet._redraw_balloon, []
+
+    def counted(fs: Flowsheet, router: object, inst: Instrument, whole: bool) -> bool:
+        """Record the balloon drawn again."""
+        tried.append(inst.name)
+        return redraw(fs, router, inst, whole)
+
+    monkeypatch.setattr(Flowsheet, "_redraw_balloon", counted)
+    _loop(at=0.2)
+    assert tried == []
+    _loop()
+    assert tried == ["FT-1"]
+
+
 def test_a_stated_at_is_kept_where_it_taps_a_valve() -> None:
     """Keep ``at=0.5`` on the valve, though the default 0.5 would move."""
     _, ft = _loop(at=0.5)

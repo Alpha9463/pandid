@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 from pandid.layout.attach import (
     RESOLVED_CLEARANCE, TOUCHING, Point, Spot, _on_body, free_face, is_attached,
-    logical_stream_path, senses_fluid)
+    logical_stream_path, senses_fluid, spot_point)
 
 if TYPE_CHECKING:
     from collections import Counter
@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 TAP_CLEARANCE = 10.0
 
 #: Gap between a tap line and a pipe beside it below which the tap reads
-#: as on the pipe.
+#: as on the pipe, and between two spots tried on a unit.
 TAP_APART = 10.0
 
 #: Step between a face's two halves that marks a part on one of them.
@@ -109,8 +109,8 @@ def _beside(a: Point, b: Point, c: Point, d: Point) -> bool:
     return False
 
 
-def tap_marks(fs: "Flowsheet") -> "Counter[str]":
-    """Count what tap lines, balloons and tags are drawn over.
+def taps_over_lines(fs: "Flowsheet") -> "Counter[str]":
+    """Count the lines and other tap lines that tap lines cross.
 
     Parameters
     ----------
@@ -120,16 +120,39 @@ def tap_marks(fs: "Flowsheet") -> "Counter[str]":
     Returns
     -------
     Counter[str]
-        ``misread-tap`` for each of :func:`misread_taps`;
-        ``tap-over-line`` for each line or other tap line a tap line
-        crosses; ``over-label`` for each tap line or balloon on a tag or
-        other lettering, or on a signal line's mark, a pipe mark or a
-        line marker; ``label-over-line`` for each piece of line under
-        lettering; and ``label-over-mark`` for each such mark under it.
+        ``tap-over-line``.
     """
     from collections import Counter
 
     from pandid.layout.attach import stream_path
+    from pandid.render.svg import tap_lines, tap_route
+
+    routes = [tap_route(*tap) for tap in tap_lines(fs)]
+    lines = [stream_path(s) for s in fs.streams if s.route is not None]
+    return Counter({"tap-over-line": sum(
+        _crossed(a, b, c, d) for i, route in enumerate(routes)
+        for path in lines + routes[i + 1:]
+        for a, b in zip(route, route[1:]) for c, d in zip(path, path[1:]))})
+
+
+def tap_marks(fs: "Flowsheet") -> "Counter[str]":
+    """Count what lettering, marks, tap lines and balloons share.
+
+    Parameters
+    ----------
+    fs : Flowsheet
+        Routed sheet.
+
+    Returns
+    -------
+    Counter[str]
+        ``over-label`` for each tap line or balloon on a tag or other
+        lettering, or on a signal line's mark, a pipe mark or a line
+        marker; ``label-over-line`` for each piece of line under
+        lettering; and ``label-over-mark`` for each such mark under it.
+    """
+    from collections import Counter
+
     from pandid.layout.conflicts import boxes_overlap, polyline_crosses_box
     from pandid.portgeom import unit_box
     from pandid.render.line_markers import line_markers
@@ -139,7 +162,6 @@ def tap_marks(fs: "Flowsheet") -> "Counter[str]":
         unit_tags)
 
     routes = [tap_route(*tap) for tap in tap_lines(fs)]
-    lines = [stream_path(s) for s in fs.streams if s.route is not None]
     items = [item for _, _, items in unit_tags(fs, None, "vertical") for item in items]
     labels = [box for item in items + quadrant_labels(fs, "vertical")
               if (box := _unit_label_box(item)) is not None]
@@ -148,11 +170,6 @@ def tap_marks(fs: "Flowsheet") -> "Counter[str]":
     ink = _ink(fs, "vertical")
     balloons = [unit_box(u, u.frame) for u in fs.units if is_attached(u) and u.frame is not None]
     return Counter({
-        "misread-tap": len(misread_taps(fs)),
-        "tap-over-line": sum(
-            _crossed(a, b, c, d) for i, route in enumerate(routes)
-            for path in lines + routes[i + 1:]
-            for a, b in zip(route, route[1:]) for c, d in zip(path, path[1:])),
         "over-label": sum(sum(polyline_crosses_box(route, box) for route in routes)
                           + sum(boxes_overlap(box, balloon, -TOUCHING) for balloon in balloons)
                           for box in labels + marks),
@@ -185,7 +202,7 @@ def _crossed(a: Point, b: Point, c: Point, d: Point) -> bool:
 
 
 def tap_spots(inst: "Instrument") -> list[Spot]:
-    """Return the spots a balloon could tap at, best first.
+    """Return the spots to try a balloon's tap at, best first.
 
     Parameters
     ----------
@@ -198,8 +215,9 @@ def tap_spots(inst: "Instrument") -> list[Spot]:
         On a line with no stated ``at=``, spots clear of what is along
         it. On a unit, spots on the stated face, or on any face where
         none is stated, clear of its nozzles and motor, each face's best
-        before any face's second. Empty for a balloon with ``taps=`` or
-        hung from a balloon.
+        before any face's second. The first :data:`MAX_SPOTS`, less those
+        on a unit within :data:`TAP_APART` of one before. Empty for a
+        balloon with ``taps=`` or hung from a balloon.
     """
     from pandid.streams import Stream
 
@@ -207,14 +225,19 @@ def tap_spots(inst: "Instrument") -> list[Spot]:
     if host is None or getattr(inst, "taps", None) or inst.relation == "near":
         return []
     if isinstance(host, Stream):
-        return [] if inst._at_stated else _line_spots(inst, host)
+        return [] if inst._at_stated else _line_spots(inst, host)[:MAX_SPOTS]
     if host.frame is None or is_attached(host):
         return []
     faces = [inst.face or "E"] if inst._face_stated else sorted(
         "ENSW", key=lambda face: face != (free_face(inst) or "E"))
     ranked = [(rank, spot) for face in faces
               for rank, spot in enumerate(_face_spots(inst, host, face))]
-    return [spot for _, spot in sorted(ranked, key=lambda r: r[0])]
+    apart: list[tuple[Point, Spot]] = []
+    for _, spot in sorted(ranked, key=lambda r: r[0])[:MAX_SPOTS]:
+        point = spot_point(host, spot)
+        if point is not None and all(math.dist(point, p) >= TAP_APART for p, _ in apart):
+            apart.append((point, spot))
+    return [spot for _, spot in apart]
 
 
 def _taken(inst: "Instrument", host: "Unit", face: str) -> list[tuple[float, float]]:
