@@ -1967,12 +1967,15 @@ def _crowded_lines(lines: "Iterable[tuple[Stream, list[tuple[float, float]]]]"
         if gap < 0:
             a, b = (f"{name} ({s.source.owner.name}.{s.source.name} to "
                     f"{s.dest.owner.name}.{s.dest.name})" for name, s in ((a, sa), (b, sb)))
-            out.append(Issue(
-                "warning", "lines-crowded",
-                f"{a} is drawn on top of {'itself' if sa is sb else b} for {overlap:.0f}px "
-                f"at {where} {a_at:g}, so the two runs read as one line. Draw one of them "
-                f"clear of the other with via(), or pin() a unit whose nozzle is at that "
-                f"{where} to another"))
+            onto, cure = ((f"itself for {overlap:.0f}px at {where} {a_at:g}",
+                           "Redraw it with via() so that no run of it doubles back over another")
+                          if sa is sb else
+                          (f"{b} for {overlap:.0f}px at {where} {a_at:g}, so the two runs read "
+                           f"as one line",
+                           f"Draw one of them clear of the other with via(), or pin() a unit "
+                           f"whose nozzle is at that {where} to another"))
+            out.append(Issue("warning", "lines-crowded",
+                             f"{a} is drawn on top of {onto}. {cure}"))
             continue
         out.append(Issue(
             "warning", "lines-crowded",

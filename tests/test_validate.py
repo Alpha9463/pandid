@@ -2329,6 +2329,21 @@ def test_a_run_on_top_of_another_is_reported_until_it_is_drawn_clear():
     assert _found(fs, "lines-crowded") == []
 
 
+def test_a_run_over_its_own_line_is_reported_as_one_line():
+    """Check that a line looping back over itself is worded for a single line."""
+    fs = Flowsheet("loop")
+    a = fs.add(U.Feed("A")).pin(x=60, y=200)
+    b = fs.add(U.Product("B")).pin(x=600, y=200)
+    line = fs.connect(a.outlet, b.inlet)
+    fs.layout()
+    line.via([(400, 200), (400, 300), (300, 300), (300, 200)])
+    (issue,) = _found(fs, "lines-crowded")
+    assert "S1 (A.outlet to B.inlet) is drawn on top of itself for 100px at y 200" in issue.message
+    assert "one of them" not in issue.message
+    line.via([(400, 200), (400, 300), (500, 300), (500, 200)])
+    assert _found(fs, "lines-crowded") == []
+
+
 def test_a_branch_and_its_header_are_not_on_top_of_each_other():
     """Check that lines meeting at a tee and at a splitter are not reported crowded."""
     fs = Flowsheet("branches")
