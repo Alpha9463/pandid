@@ -368,7 +368,8 @@ numbers for the stream table; no balances are calculated. `draw_as_recycle`
 cuts a loop at that line, whatever order the sheet is written in: units are laid
 out left to right from its destination round to its source. If several lines of
 one loop are declared, the one furthest from the feeds is cut, unless another
-closes a loop of its own. It has no effect on a line in no loop. `via()` overrides its automatic route.
+closes a loop of its own. It has no effect on a line in no loop.
+`via()` overrides its automatic route.
 
 ### Line numbers
 
