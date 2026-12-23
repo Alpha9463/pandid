@@ -17,6 +17,7 @@ from pandid import (
     Valve,
     Vessel,
 )
+from pandid.layout.attach import _free_face, _nozzle_keepouts
 from pandid.portgeom import port_point, resolve_port, unit_box
 from pandid.render.symbols import default_registry
 from pandid.units import Unit
@@ -231,3 +232,37 @@ def test_each_fitting_exports_to_drawio_turned_as_the_svg_draws_it():
     style = _style(cell)
     assert style["shape"].startswith("stencil(")
     assert style["direction"] == "south"
+
+
+def test_a_tap_keeps_off_a_closed_nozzle():
+    """Check a balloon on a closed nozzle's face taps beside the fitting, not through it."""
+    fs = Flowsheet("Tap")
+    vessel = fs.add(Vessel("V-101"))
+    fs.connect(fs.add(Feed("Feed")).outlet, vessel.inlet)
+    fs.add(BlindFlange(), on=vessel.outlet)
+    fs.add_instrument("PI", 1, sensing=vessel, face="E")
+    fs.route()
+    assert "tap-crosses-unit" not in [i.code for i in fs.validate(diagram="p&id")]
+
+
+def test_an_unfaced_balloon_takes_no_closed_face():
+    """Check a free face for a balloon is one no line leaves and no fitting closes."""
+    fs, vessel = _vessel_sheet()
+    fs.route()
+    assert _free_face(vessel) == "N"
+    fs.add(Cap(), on=vessel.vent)
+    fs.route()
+    assert _free_face(vessel) == "S"
+    fs.add(Plug(), on=vessel.drain)
+    fs.route()
+    assert _free_face(vessel) == "E"
+
+
+def test_a_closed_nozzle_keeps_its_escape_clear():
+    """Check balloons keep off a closed nozzle as off a connected one."""
+    fs, vessel = _vessel_sheet()
+    fs.route()
+    before = len(_nozzle_keepouts(fs))
+    fs.add(Cap(), on=vessel.vent)
+    fs.route()
+    assert len(_nozzle_keepouts(fs)) == before + 1

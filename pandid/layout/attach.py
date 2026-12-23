@@ -358,6 +358,7 @@ def nozzle_tap(inst: "Instrument") -> Point | None:
     from pandid.portgeom import face_point, face_wall, port_point
     from pandid.render.symbols import MIN_NOZZLE_PITCH
     from pandid.streams import Stream
+    from pandid.units import _closer
 
     host = inst.host
     if (isinstance(host, Stream) or host is None or host.frame is None
@@ -366,8 +367,8 @@ def nozzle_tap(inst: "Instrument") -> Point | None:
     face = inst.face or "E"
     point, (nx, ny) = face_point(host, host.frame, face)
     point = _on_body(inst, host, face, point)
-    nozzles = [port_point(host, host.frame, name)
-               for name, port in host.ports.items() if port.stream is not None]
+    nozzles = [port_point(host, host.frame, name) for name, port in host.ports.items()
+               if port.stream is not None or _closer(port) is not None]
     wall = face_wall(host, host.frame, face)
     if wall is None or not any(math.dist(point, n) < 0.5 for n in nozzles):
         return None
@@ -426,9 +427,11 @@ def _free_face(host: "Unit") -> str:
         That face, or ``"E"`` if none qualifies.
     """
     from pandid.portgeom import face_point, resolve_port
+    from pandid.units import _closer
 
     at = {name: resolve_port(host, host.frame, name) for name in host.ports}
-    used = {at[name].face for name, port in host.ports.items() if port.stream is not None}
+    used = {at[name].face for name, port in host.ports.items()
+            if port.stream is not None or _closer(port) is not None}
     process = [at[name].point for name, port in host.ports.items()
                if port.role != "signal" and port.role not in SHAFT_ROLES]
     for face in "NSW" if "E" in used else "":
@@ -462,7 +465,7 @@ def _intrusion(a: Box, b: Box, gap: float) -> float:
 
 def _nozzle_keepouts(fs: "Flowsheet", *, margin: float = 0.0,
                      skip: "Collection[Unit]" = ()) -> list[Box]:
-    """Return the escape strips at unattached units' connected nozzles.
+    """Return the escape strips at unattached units' connected or closed nozzles.
 
     Parameters
     ----------
@@ -476,16 +479,18 @@ def _nozzle_keepouts(fs: "Flowsheet", *, margin: float = 0.0,
     Returns
     -------
     list[Box]
-        One strip per connected nozzle.
+        One strip per connected or closed nozzle.
     """
     from pandid.portgeom import COMPASS, port_anchor
+    from pandid.units import EndFitting
 
+    closed = {id(u.on) for u in fs.units if isinstance(u, EndFitting)}
     out: list[Box] = []
     for u in fs.units:
         if u.frame is None or is_attached(u) or u in skip:
             continue
         for name, port in u.ports.items():
-            if port.stream is None:
+            if port.stream is None and id(port) not in closed:
                 continue
             ax, ay, facing = port_anchor(u, u.frame, name)
             dx, dy = COMPASS[facing]
