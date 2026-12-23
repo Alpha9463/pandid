@@ -3599,6 +3599,9 @@ class Fitting(_NormallyPositioned):
             )
 
 
+_EndFittingT = TypeVar("_EndFittingT", bound="EndFitting")
+
+
 class EndFitting(Unit):
     """Fitting that closes a free nozzle or the free end of a line.
 
@@ -3676,6 +3679,52 @@ class EndFitting(Unit):
         """
         self._frame = value
 
+    def pin(self: _EndFittingT, *args: Any, **kwargs: Any) -> _EndFittingT:
+        """Record placement intent, unless the fitting closes a port.
+
+        Parameters
+        ----------
+        *args, **kwargs
+            Arguments of :meth:`Unit.pin`.
+
+        Returns
+        -------
+        EndFitting
+            This fitting.
+
+        Raises
+        ------
+        ValueError
+            If the fitting closes a port, which places it.
+        """
+        if self.on is not None:
+            raise ValueError(_placed_by_port(self, "pin"))
+        return super().pin(*args, **kwargs)
+
+    def nozzle(self: _EndFittingT, port_name: str, face: str) -> _EndFittingT:
+        """Fix the face a port is drawn on, unless the fitting closes a port.
+
+        Parameters
+        ----------
+        port_name : str
+            Port name.
+        face : str
+            Face, as for :meth:`Unit.nozzle`.
+
+        Returns
+        -------
+        EndFitting
+            This fitting.
+
+        Raises
+        ------
+        ValueError
+            If the fitting closes a port, which turns it.
+        """
+        if self.on is not None:
+            raise ValueError(_placed_by_port(self, "nozzle"))
+        return super().nozzle(port_name, face)
+
     @property
     def tag(self) -> str:
         """Return ``""``; an end fitting is never labelled.
@@ -3701,6 +3750,36 @@ class EndFitting(Unit):
             Whether ``other`` is an :class:`EndFitting`.
         """
         return isinstance(other, EndFitting)
+
+
+def _placed_by_port(fitting: EndFitting, call: str) -> str:
+    """Return why an end fitting refuses a placing call.
+
+    Parameters
+    ----------
+    fitting : EndFitting
+        Fitting asked to move.
+    call : str
+        Method refused.
+
+    Returns
+    -------
+    str
+        The refusal, naming the unit to move instead.
+    """
+    from pandid.portgeom import port_faces
+
+    on = fitting.on
+    if on is None:
+        cure = "build it without one"
+    elif call == "pin":
+        cure = f"call .pin() on {on.owner.name}"
+    else:
+        faces = port_faces(on.owner, on.name)
+        cure = (f"{on.owner.name}.nozzle({on.name!r}, face) turns it, to one of {faces}"
+                if len(faces) > 1 else
+                f"it reaches out of {on.owner.name}.{on.name}, which is drawn on {faces[0]} only")
+    return f"{fitting.name} is placed by the port it closes, so it takes no {call}(); {cure}"
 
 
 def _closer(port: Port) -> "EndFitting | None":
