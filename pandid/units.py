@@ -314,12 +314,13 @@ class Unit:
     # Backing store for pin_.
     _pin: "Pin | None" = None
 
-    # What a unit with no composed parts, large end or normal position
-    # reads as. Hidden from type checkers.
+    # What a unit with no composed parts, large end, normal position or
+    # actuator reads as. Hidden from type checkers.
     if not TYPE_CHECKING:
         overlays = ()
         large_end = "inlet"
         normal_position = "open"
+        actuator_type = ""
 
     @classmethod
     def _declared_ports(cls) -> list[tuple[str, str, str]]:
@@ -3599,23 +3600,28 @@ class Fitting(_NormallyPositioned):
             )
 
 
+_EndFittingT = TypeVar("_EndFittingT", bound="EndFitting")
+
+
 class EndFitting(Unit):
     """Fitting that closes a free nozzle or the free end of a line.
 
     The variant picks the closure: ``cap`` (the default; ISO 10628-2
-    item 24.24), ``blind_flange`` (item 24.22), ``plug`` and
-    ``hose_connection``. Put it on the end it closes with
+    item 24.24), ``blind_flange`` (item 24.22), ``plug``,
+    ``hose_connection`` and ``sample_point``. Put it on the end it closes with
     ``fs.add(Cap(), on=valve.outlet)``; it is drawn there, its neck
-    leaving the nozzle. An end fitting has no tag.
+    leaving the nozzle. A name given is its tag, drawn beside it; a
+    name left out is the variant in capitals and is not drawn.
 
     Parameters
     ----------
     name : str, default=""
-        Flowsheet name; the variant in capitals when empty.
+        Tag; the variant in capitals, not drawn, when empty.
     variant : str, default="default"
         Drawing variant.
     **options
-        ``width``, ``height`` or ``description``, as for :class:`Unit`.
+        ``width``, ``height``, ``label_pos`` (with a tag only) or
+        ``description``, as for :class:`Unit`.
 
     Attributes
     ----------
@@ -3625,7 +3631,7 @@ class EndFitting(Unit):
     Raises
     ------
     TypeError
-        If ``label_pos`` is given.
+        If ``label_pos`` is given without a tag.
     """
 
     inlet: Port
@@ -3640,9 +3646,9 @@ class EndFitting(Unit):
         variant: str = "default",
         **options: Unpack[_UnitOptions],
     ):
-        if "label_pos" in options:
-            raise TypeError(f"{name or variant}: an end fitting has no tag, so it takes no "
-                            f"label_pos")
+        if "label_pos" in options and not name:
+            raise TypeError(f"{variant}: an end fitting without a tag takes no label_pos; "
+                            f"give it a name to tag it")
         super().__init__(name or self.VARIANT_ALIASES.get(variant, variant).upper(),
                          variant=variant, **options)
         self.on: Port | None = None
@@ -3654,7 +3660,8 @@ class EndFitting(Unit):
         Returns
         -------
         Frame or None
-            Geometry at the closed end, else as set by layout.
+            Geometry at the closed end, with the tag's side last set on
+            it, else as set by layout.
         """
         if self.on is None:
             return self._frame
@@ -3663,7 +3670,12 @@ class EndFitting(Unit):
             return None
         from pandid.portgeom import seated_frame
 
-        return seated_frame(self, self.on, host)
+        seat = seated_frame(self, self.on, host)
+        if self.tag and self._frame is not None:
+            seat.label_pos = self._frame.label_pos
+        # Keep the frame handed out, so a side set on it in place holds.
+        self._frame = seat
+        return seat
 
     @frame.setter
     def frame(self, value: Frame | None) -> None:
@@ -3676,19 +3688,69 @@ class EndFitting(Unit):
         """
         self._frame = value
 
+    def pin(self: _EndFittingT, *args: Any, **kwargs: Any) -> _EndFittingT:
+        """Record placement intent, unless the fitting closes a port.
+
+        Parameters
+        ----------
+        *args, **kwargs
+            Arguments of :meth:`Unit.pin`.
+
+        Returns
+        -------
+        EndFitting
+            This fitting.
+
+        Raises
+        ------
+        ValueError
+            If the fitting closes a port, which places it.
+        """
+        if self.on is not None:
+            raise ValueError(_placed_by_port(self, "pin"))
+        return super().pin(*args, **kwargs)
+
+    def nozzle(self: _EndFittingT, port_name: str, face: str) -> _EndFittingT:
+        """Fix the face a port is drawn on, unless the fitting closes a port.
+
+        Parameters
+        ----------
+        port_name : str
+            Port name.
+        face : str
+            Face, as for :meth:`Unit.nozzle`.
+
+        Returns
+        -------
+        EndFitting
+            This fitting.
+
+        Raises
+        ------
+        ValueError
+            If the fitting closes a port, which turns it.
+        """
+        if self.on is not None:
+            raise ValueError(_placed_by_port(self, "nozzle"))
+        return super().nozzle(port_name, face)
+
     @property
     def tag(self) -> str:
-        """Return ``""``; an end fitting is never labelled.
+        """Return the typed name, or ``""`` for a name a variant gave.
 
         Returns
         -------
         str
-            Empty string.
+            Tag, or ``""``.
         """
-        return ""
+        from pandid.render.symbols import default_registry
+
+        stem = re.sub(r" \(\d+\)$", "", self.name)
+        generated = stem.isupper() and stem.lower() in default_registry.variants(self.kind)
+        return "" if generated else self.name
 
     def repeats(self, other: "Unit") -> bool:
-        """Return whether ``other``, of the same name, is an end fitting.
+        """Return whether this and ``other``, of the same name, are untagged fittings.
 
         Parameters
         ----------
@@ -3698,9 +3760,39 @@ class EndFitting(Unit):
         Returns
         -------
         bool
-            Whether ``other`` is an :class:`EndFitting`.
+            Whether both are untagged :class:`EndFitting` units.
         """
-        return isinstance(other, EndFitting)
+        return isinstance(other, EndFitting) and not self.tag and not other.tag
+
+
+def _placed_by_port(fitting: EndFitting, call: str) -> str:
+    """Return why an end fitting refuses a placing call.
+
+    Parameters
+    ----------
+    fitting : EndFitting
+        Fitting asked to move.
+    call : str
+        Method refused.
+
+    Returns
+    -------
+    str
+        The refusal, naming the unit to move instead.
+    """
+    from pandid.portgeom import port_faces
+
+    on = fitting.on
+    if on is None:
+        cure = "build it without one"
+    elif call == "pin":
+        cure = f"call .pin() on {on.owner.name}"
+    else:
+        faces = port_faces(on.owner, on.name)
+        cure = (f"{on.owner.name}.nozzle({on.name!r}, face) turns it, to one of {faces}"
+                if len(faces) > 1 else
+                f"it reaches out of {on.owner.name}.{on.name}, which is drawn on {faces[0]} only")
+    return f"{fitting.name} is placed by the port it closes, so it takes no {call}(); {cure}"
 
 
 def _closer(port: Port) -> "EndFitting | None":

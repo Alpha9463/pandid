@@ -311,6 +311,31 @@ description. It also compares the two draw.io samples in `drawio-samples/` with
 their examples' export; after a draw.io change, regenerate them with
 `python scripts/drawio_samples.py`.
 
+### Layout and routing: measure before and after
+
+Run `scripts/measure.py` for any change to layout, routing or port geometry,
+and quote its comparison in the PR:
+
+```bash
+python scripts/measure.py -o base.json          # on main
+python scripts/measure.py --against base.json   # on the branch
+```
+
+It draws the gallery examples as written and with their pins and `via()` points
+stripped, the unpinned sheets in `scripts/auto_sheets.py`, and the pump banks
+from `tests/`. A sheet is **worse** if any flaw count rises (crossings, bends,
+shared runs, lines or taps through units, tap lines across pipes, tags and
+labels over lines, jogs, any `validate()` finding), if its line length, width or
+height grows by more than 10%, if it is missing, or if it raises an error it did
+not raise before. Route time and smaller growth are reported only. The script
+exits 1 if any sheet is worse and 2 if it cannot compare. Fix each worse sheet,
+or say in the PR why the trade is right. Look at every sheet listed as **moved**: no count changed, but the drawing
+did. With `-o`, the drawings are saved as SVGs beside the JSON file, in a folder
+of the same name.
+
+The script measures the checkout it is run from, with that checkout's own
+counters, so a change to a counter also shows up as a change to the drawings.
+
 ## 4. Port geometry goes through `pandid/portgeom.py`
 
 Layout, routing and rendering never compute a port position themselves: they

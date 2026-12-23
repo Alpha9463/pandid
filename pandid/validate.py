@@ -12,7 +12,8 @@ from string import Formatter
 from typing import TYPE_CHECKING
 
 from pandid._checks import suggest
-from pandid.layout.conflicts import _BODY_TOL, _SQUARE_TOL, boxes_overlap, segment_crosses_box
+from pandid.layout.conflicts import (_BODY_TOL, _SQUARE_TOL, bounds, boxes_overlap,
+                                     polyline_crosses_box, segment_crosses_box)
 from pandid.portgeom import COMPASS
 from pandid.routing.visibility import EDGE_TOL as _EDGE_TOL
 
@@ -77,6 +78,41 @@ class Issue:
         return f"[{self.severity}] {self.code}: {self.message}"
 
 
+def _seat(u) -> str:
+    """Return the sentence saying a seated end fitting moves with its host.
+
+    Parameters
+    ----------
+    u : Unit
+        Unit to describe.
+
+    Returns
+    -------
+    str
+        The sentence and a space, or ``""`` for any other unit.
+    """
+    on = getattr(u, "on", None)
+    return "" if on is None else (
+        f"{u.name} is drawn on {on.owner.name}.{on.name} and moves with {on.owner.name}. ")
+
+
+def _placer(u):
+    """Return the unit whose placement moves ``u``: a seated fitting's host.
+
+    Parameters
+    ----------
+    u : Unit
+        Unit to move.
+
+    Returns
+    -------
+    Unit
+        The fitting's host, else ``u``.
+    """
+    on = getattr(u, "on", None)
+    return u if on is None else on.owner
+
+
 def _pin_call(u) -> str:
     """Return the ``pin()`` call that moves a unit.
 
@@ -94,6 +130,7 @@ def _pin_call(u) -> str:
     """
     from pandid.units import _Boundary
 
+    u = _placer(u)
     pin = u.pin_
     hosted = getattr(u, "host", None) is not None
     # Name each pinned axis by the field that places it, x= or y= on a balloon.
@@ -130,6 +167,13 @@ def _overlap_cure(a, b) -> str:
         Advice naming a ``pin()``, ``attach()`` or placement call.
     """
     from pandid.streams import Stream
+
+    if _placer(a) is _placer(b):
+        host = _placer(a).name
+        return (f"{_seat(a)}{_seat(b)}No pin parts them, since both move with {host}: give "
+                f"{host} more room between its nozzles, as a larger width= or height=")
+    if _placer(a) is not a or _placer(b) is not b:
+        return _seat(a) + _seat(b) + _overlap_cure(_placer(a), _placer(b))
 
     def pinned(u) -> bool:
         """Return whether a unit is pinned on an axis that places it.
@@ -206,7 +250,7 @@ def _move_cure(u) -> str:
                 f"(now {now}) and offset= (now {u.offset:g}): call .attach(<the "
                 f"{host.name} {'stream' if stream else 'unit'}>, {key}=..., "
                 f"offset=...{kept}) on {u.name}")
-    return f"Move {u.name} clear of it: {_pin_call(u)}"
+    return f"{_seat(u)}Move {_placer(u).name} clear of it: {_pin_call(u)}"
 
 
 def _taps_off_wall(fs) -> list["Issue"]:
@@ -1422,9 +1466,10 @@ def geometry_issues(fs: "Flowsheet", *, arrows: bool = True,
                 warnings.append(Issue(
                     "warning", "unit-off-sheet",
                     f"{u.name} is drawn at {where}, where no pin can put it, so it "
-                    f"cannot be pinned where it is drawn. The units pinned near that "
-                    f"edge leave it no room on the sheet: pin it on the sheet with "
-                    f"{u.name}.pin(x=..., y=...), or pin them further from the edge"))
+                    f"cannot be pinned where it is drawn. {_seat(u)}The units pinned "
+                    f"near that edge leave it no room on the sheet: pin it on the sheet "
+                    f"with {_placer(u).name}.pin(x=..., y=...), or pin them further "
+                    f"from the edge"))
         # Soft: a placement the sheet did not honour.
         for u in placed:
             missed: list[str] = []
@@ -1562,7 +1607,8 @@ def geometry_issues(fs: "Flowsheet", *, arrows: bool = True,
         for pkg in fs.packages:
             frame = package_frame(pkg)
             for u, box in boxes:
-                if frame is None or u in pkg.units or not boxes_overlap(box, frame, -_BODY_TOL):
+                if (frame is None or _placer(u) in pkg.units
+                        or not boxes_overlap(box, frame, -_BODY_TOL)):
                     continue
                 cure = (_move_cure(u) if getattr(u, "host", None) is not None
                         else f"Otherwise move it out of the frame: {_pin_call(u)}")
@@ -1656,19 +1702,20 @@ def geometry_issues(fs: "Flowsheet", *, arrows: bool = True,
             sp, dp = src.point, dst.point
             pts = [sp] + list(s.route.waypoints) + [dp]
 
+            # Units within twice _EDGE_TOL of the line, less its ends and balloons.
+            around = bounds(pts)
+            close = [(u, box) for u, box, host in hosted
+                     if boxes_overlap(around, box, 2 * _EDGE_TOL)
+                     and not (u is src_u or u is dst_u or host is s)]
             for k in range(len(pts) - 1):
-                for u, box, host in hosted:
-                    if u is src_u or u is dst_u or host is s:
-                        continue  # the stream's ends and balloons
+                for u, box in close:
                     if segment_crosses_box(pts[k], pts[k + 1], box):
                         warnings.append(Issue("warning", "route-crosses-unit",
                                               f"stream {s.name} crosses {u.name}"))
                         break
 
             # Soft: a route drawn on the edge of a unit's box.
-            for u, box, host in hosted:
-                if u is src_u or u is dst_u or host is s:
-                    continue
+            for u, box in close:
                 if any(_along_edge(a, b, box) for a, b in zip(pts, pts[1:])):
                     warnings.append(Issue(
                         "warning", "route-along-unit",
@@ -1733,7 +1780,7 @@ def geometry_issues(fs: "Flowsheet", *, arrows: bool = True,
             for u, box, _ in hosted:
                 if u is inst or u is getattr(inst, "host", None):
                     continue
-                if any(segment_crosses_box(a, b, box) for a, b in zip(route, route[1:])):
+                if polyline_crosses_box(route, box):
                     warnings.append(Issue(
                         "warning", "tap-crosses-unit",
                         f"{inst.name}'s tap line is drawn through {u.name}. "
