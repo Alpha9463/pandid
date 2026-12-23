@@ -4376,7 +4376,6 @@ def _end_fitting(variant: str, width: float, height: float, closure: str,
             f'{closure}</g>',
         width=width, height=height,
         ports={"inlet": (0.0, height / 2)},
-        label_pos="center",
         iso_reg=iso_reg,
     )
 

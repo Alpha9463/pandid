@@ -261,8 +261,11 @@ fs.add(HoseConnection(), on=drain.outlet)
 
 With a free port as `on=`, a `BlindFlange`, `Cap`, `Plug`,
 `HoseConnection` or `SamplePoint` closes that nozzle or line end and is drawn
-on it, reaching out of its face. The port then takes no line. An end fitting
-has no tag.
+on it, reaching out of its face. The port then takes no line. A name given,
+as in `SamplePoint("AP-101")`, is the fitting's tag and is drawn beside it; a
+fitting given no name draws none. Like a valve, a tagged fitting is left off
+the equipment list; `equipment_table(fs, include=["AP-101"])` lists it with its
+`description=`.
 
 ### Sample points
 

@@ -1250,7 +1250,8 @@ class Flowsheet:
                 f"and share a tag for that reason, but the balloon has to be asked "
                 f"for from the element: fs.add_balloon(fe303), not a second "
                 f"Instrument carrying the same letters. "
-                f"A Tee repeats against another Tee, having no tag to clash with, "
+                f"A Tee repeats against another Tee, and an end fitting given no "
+                f"name against another such, having no tag to clash with, "
                 f"but the name is still what a stream and a spec entry reach it by, "
                 f"so it may not take one that already means something else."
             )

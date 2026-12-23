@@ -3609,16 +3609,18 @@ class EndFitting(Unit):
     item 24.24), ``blind_flange`` (item 24.22), ``plug``,
     ``hose_connection`` and ``sample_point``. Put it on the end it closes with
     ``fs.add(Cap(), on=valve.outlet)``; it is drawn there, its neck
-    leaving the nozzle. An end fitting has no tag.
+    leaving the nozzle. A name given is its tag, drawn beside it; a
+    name left out is the variant in capitals and is not drawn.
 
     Parameters
     ----------
     name : str, default=""
-        Flowsheet name; the variant in capitals when empty.
+        Tag; the variant in capitals, not drawn, when empty.
     variant : str, default="default"
         Drawing variant.
     **options
-        ``width``, ``height`` or ``description``, as for :class:`Unit`.
+        ``width``, ``height``, ``label_pos`` (with a tag only) or
+        ``description``, as for :class:`Unit`.
 
     Attributes
     ----------
@@ -3628,7 +3630,7 @@ class EndFitting(Unit):
     Raises
     ------
     TypeError
-        If ``label_pos`` is given.
+        If ``label_pos`` is given without a tag.
     """
 
     inlet: Port
@@ -3643,9 +3645,9 @@ class EndFitting(Unit):
         variant: str = "default",
         **options: Unpack[_UnitOptions],
     ):
-        if "label_pos" in options:
-            raise TypeError(f"{name or variant}: an end fitting has no tag, so it takes no "
-                            f"label_pos")
+        if "label_pos" in options and not name:
+            raise TypeError(f"{variant}: an end fitting without a tag takes no label_pos; "
+                            f"give it a name to tag it")
         super().__init__(name or self.VARIANT_ALIASES.get(variant, variant).upper(),
                          variant=variant, **options)
         self.on: Port | None = None
@@ -3657,7 +3659,8 @@ class EndFitting(Unit):
         Returns
         -------
         Frame or None
-            Geometry at the closed end, else as set by layout.
+            Geometry at the closed end, with the tag's side last set on
+            it, else as set by layout.
         """
         if self.on is None:
             return self._frame
@@ -3666,7 +3669,12 @@ class EndFitting(Unit):
             return None
         from pandid.portgeom import seated_frame
 
-        return seated_frame(self, self.on, host)
+        seat = seated_frame(self, self.on, host)
+        if self.tag and self._frame is not None:
+            seat.label_pos = self._frame.label_pos
+        # Keep the frame handed out, so a side set on it in place holds.
+        self._frame = seat
+        return seat
 
     @frame.setter
     def frame(self, value: Frame | None) -> None:
@@ -3727,17 +3735,21 @@ class EndFitting(Unit):
 
     @property
     def tag(self) -> str:
-        """Return ``""``; an end fitting is never labelled.
+        """Return the typed name, or ``""`` for a name a variant gave.
 
         Returns
         -------
         str
-            Empty string.
+            Tag, or ``""``.
         """
-        return ""
+        from pandid.render.symbols import default_registry
+
+        stem = re.sub(r" \(\d+\)$", "", self.name)
+        generated = stem.isupper() and stem.lower() in default_registry.variants(self.kind)
+        return "" if generated else self.name
 
     def repeats(self, other: "Unit") -> bool:
-        """Return whether ``other``, of the same name, is an end fitting.
+        """Return whether this and ``other``, of the same name, are untagged fittings.
 
         Parameters
         ----------
@@ -3747,9 +3759,9 @@ class EndFitting(Unit):
         Returns
         -------
         bool
-            Whether ``other`` is an :class:`EndFitting`.
+            Whether both are untagged :class:`EndFitting` units.
         """
-        return isinstance(other, EndFitting)
+        return isinstance(other, EndFitting) and not self.tag and not other.tag
 
 
 def _placed_by_port(fitting: EndFitting, call: str) -> str:
