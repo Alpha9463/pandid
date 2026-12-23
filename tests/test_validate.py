@@ -2049,6 +2049,24 @@ def test_a_segment_crosses_a_box_on_the_slant_as_well_as_square():
     assert not segment_crosses_box((0, 95), (100, 95), box)
 
 
+def test_a_polyline_crosses_a_box_where_one_of_its_segments_does():
+    """Check polyline_crosses_box against segment_crosses_box round a box's edges."""
+    from itertools import product
+
+    from pandid.layout.conflicts import polyline_crosses_box, segment_crosses_box
+
+    box = (10.0, 10.0, 20.0, 20.0)
+    spots = list(product((5.0, 10.5, 11.0, 11.5, 18.5, 19.0, 19.5, 25.0), repeat=2))
+    crossed = 0
+    for a, b in product(spots, repeat=2):
+        points = [a, (b[0], a[1]), b, (b[0] + 3.0, b[1] + 3.0)]
+        expected = any(segment_crosses_box(p, q, box) for p, q in zip(points, points[1:]))
+        assert polyline_crosses_box(points, box) is expected, points
+        crossed += expected
+    assert 0 < crossed < len(spots) ** 2
+    assert not polyline_crosses_box([], box)
+
+
 # --- what the sheet drew but nothing said -------------------------------------
 
 
@@ -2480,6 +2498,14 @@ def test_a_line_drawn_along_a_box_edge_is_reported():
     assert issue.message == (
         "stream S1 runs along the edge of V-1. Move V-1 clear of it: call .pin(x=..., y=...) on V-1"
     )
+
+
+def test_a_line_at_the_edge_tolerance_from_a_box_is_reported():
+    """Check that a run is reported up to EDGE_TOL off V-1's top edge and no further."""
+    from pandid.routing.visibility import EDGE_TOL
+
+    assert len(_found(_run_over_vessel(EDGE_TOL - 1e-6), "route-along-unit")) == 1
+    assert _found(_run_over_vessel(EDGE_TOL + 1e-6), "route-along-unit") == []
 
 
 def test_a_line_along_a_balloon_says_how_to_move_the_balloon():
