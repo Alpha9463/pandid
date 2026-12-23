@@ -10,16 +10,22 @@ from pandid import (
     EndFitting,
     Feed,
     Flowsheet,
+    Heater,
     HoseConnection,
     Plug,
     Product,
+    Pump,
+    Reactor,
+    Tank,
     Tee,
     Valve,
     Vessel,
 )
+from pandid.layout.attach import _free_face, _nozzle_keepouts
 from pandid.portgeom import port_point, resolve_port, unit_box
 from pandid.render.symbols import default_registry
 from pandid.units import Unit
+from pandid.validate import _pin_call
 
 #: Each class, its variant, its box and the points its mark passes
 #: through: the neck from the nozzle, then the closure.
@@ -231,3 +237,193 @@ def test_each_fitting_exports_to_drawio_turned_as_the_svg_draws_it():
     style = _style(cell)
     assert style["shape"].startswith("stencil(")
     assert style["direction"] == "south"
+
+
+def test_a_tap_keeps_off_a_closed_nozzle():
+    """Check a balloon on a closed nozzle's face taps beside the fitting, not through it."""
+    fs = Flowsheet("Tap")
+    vessel = fs.add(Vessel("V-101"))
+    fs.connect(fs.add(Feed("Feed")).outlet, vessel.inlet)
+    fs.add(BlindFlange(), on=vessel.outlet)
+    fs.add_instrument("PI", 1, sensing=vessel, face="E")
+    fs.route()
+    assert "tap-crosses-unit" not in [i.code for i in fs.validate(diagram="p&id")]
+
+
+def test_an_unfaced_balloon_takes_no_closed_face():
+    """Check a free face for a balloon is one no line leaves and no fitting closes."""
+    fs, vessel = _vessel_sheet()
+    fs.route()
+    assert _free_face(vessel) == "N"
+    fs.add(Cap(), on=vessel.vent)
+    fs.route()
+    assert _free_face(vessel) == "S"
+    fs.add(Plug(), on=vessel.drain)
+    fs.route()
+    assert _free_face(vessel) == "E"
+
+
+def test_an_off_centre_closed_nozzle_leaves_its_face_free():
+    """Check a capped relief beside the top's middle leaves the top free for a balloon."""
+    fs, vessel = _vessel_sheet()
+    fs.add(Cap(), on=vessel.relief)
+    fs.add_instrument("PI", 1, sensing=vessel)
+    fs.route()
+    assert _free_face(vessel) == "N"
+    assert fs.validate(diagram="p&id") == []
+
+
+def test_a_closed_nozzle_keeps_its_escape_clear():
+    """Check balloons keep off a closed nozzle as off a connected one."""
+    fs, vessel = _vessel_sheet()
+    fs.route()
+    before = len(_nozzle_keepouts(fs))
+    fs.add(Cap(), on=vessel.vent)
+    fs.route()
+    assert len(_nozzle_keepouts(fs)) == before + 1
+
+
+def test_an_overlap_with_a_seated_fitting_names_its_host():
+    """Check the cure for a seated fitting's overlap moves its host, not the fitting."""
+    fs, vessel = _vessel_sheet()
+    vessel.pin(x=300, y=200)
+    cap = fs.add(Cap(), on=vessel.vent)
+    fs.route()
+    assert cap.frame is not None
+    valve = fs.add(Valve("HV-9"))
+    valve.pin(x=cap.frame.x - 5, y=cap.frame.y - 8)
+    fs.route()
+    found = [i.message for i in fs.validate(diagram="p&id") if i.code == "unit-overlap"]
+    assert found and all("CAP is drawn on V-101.vent and moves with V-101" in m for m in found)
+    assert not any("on CAP" in m for m in found)
+
+
+def test_two_fittings_on_one_host_are_parted_by_a_larger_host():
+    """Check the cure for two fittings overlapping on one host is a larger host, and works."""
+
+    def overlaps(width: float) -> list[str]:
+        fs = Flowsheet("Crowded")
+        tank = fs.add(Tank("T", width=width, height=40))
+        fs.connect(fs.add(Feed("Feed")).outlet, tank.inlet)
+        fs.connect(tank.outlet, fs.add(Product("Product")).inlet)
+        fs.add(Cap(), on=tank.vent)
+        fs.add(Cap(), on=tank.relief)
+        fs.route()
+        return [i.message for i in fs.validate(diagram="p&id") if i.code == "unit-overlap"]
+
+    (found,) = overlaps(25)
+    assert "No pin parts them" in found and "a larger width= or height=" in found
+    assert ".pin(" not in found
+    assert overlaps(40) == []
+
+
+def test_the_pin_call_for_a_seated_fitting_pins_its_host():
+    """Check the pin() advice for a seated fitting names its host."""
+    fs, vessel = _vessel_sheet()
+    assert _pin_call(fs.add(Cap(), on=vessel.vent)) == "call .pin(x=..., y=...) on V-101"
+
+
+def test_a_fitting_on_a_packaged_unit_is_in_its_package():
+    """Check a fitting drawn on a package member is not reported outside the package."""
+    fs, vessel = _vessel_sheet()
+    fs.add(Cap(), on=vessel.vent)
+    fs.package("PK-1", [vessel])
+    fs.route()
+    assert "package-encloses" not in [i.code for i in fs.validate(diagram="p&id")]
+
+
+@pytest.mark.parametrize("call", ["nozzle", "pin"])
+def test_a_fitting_is_placed_only_by_the_port_it_closes(call: str):
+    """Check a seated fitting refuses nozzle() and pin(), and a placed one is not seated."""
+    fs, vessel = _vessel_sheet()
+    cap = fs.add(Cap(), on=vessel.vent)
+    cure = (
+        r"reaches out of V-101\.vent, which is drawn on N only"
+        if call == "nozzle"
+        else r"call \.pin\(\) on V-101"
+    )
+    with pytest.raises(ValueError, match=f"placed by the port it closes.*{cure}"):
+        if call == "nozzle":
+            cap.nozzle("inlet", "W")
+        else:
+            cap.pin(x=500, y=500)
+    assert cap._port_faces == {} and cap.pin_ is None
+    placed = Plug().nozzle("inlet", "W") if call == "nozzle" else Plug().pin(x=500, y=500)
+    before = len(fs.units)
+    with pytest.raises(ValueError, match=f"takes no {call}"):
+        fs.add(placed, on=vessel.drain)
+    assert len(fs.units) == before and placed.on is None
+
+
+def test_on_names_the_unit_given_for_a_port():
+    """Check on= with a unit says to give one of its ports."""
+    fs, vessel = _vessel_sheet()
+    with pytest.raises(
+        ValueError,
+        match=r"line end, but V-101 is a unit\. Give the port it closes, as on=V-101\.vent",
+    ):
+        fs.add(Cap(), on=vessel)  # type: ignore[arg-type]
+
+
+def test_the_nozzle_refusal_names_the_host_call_that_turns_the_fitting():
+    """Check a seated fitting's nozzle() refusal names a host nozzle() call that works."""
+    fs = Flowsheet("Turn")
+    reactor = fs.add(Reactor("R-1"))
+    flange = fs.add(BlindFlange(), on=reactor.outlet)
+    with pytest.raises(ValueError, match=r"R-1\.nozzle\('outlet', face\) turns it"):
+        flange.nozzle("inlet", "E")
+    reactor.nozzle("outlet", "E")
+    fs.route()
+    assert flange.frame is not None and flange.frame.orientation == 0
+    _assert_seated(flange, reactor, "outlet")
+
+
+@pytest.mark.parametrize("port", ["signal", "energy", "drive"])
+def test_on_refuses_a_port_that_is_no_pipe(port: str):
+    """Check on= refuses a signal, energy or shaft port and leaves the sheet as it was."""
+    fs, vessel = _vessel_sheet()
+    if port == "signal":
+        end = fs.add_instrument("PI", 1, sensing=vessel).ports["sig_out"]
+    elif port == "energy":
+        end = fs.add(Heater("E-1")).utility_in
+    else:
+        end = fs.add(Pump("P-1")).drive
+    before = len(fs.units)
+    with pytest.raises(ValueError, match=f"is a {end.role} connection"):
+        fs.add(Cap(), on=end)
+    assert len(fs.units) == before
+
+
+def test_on_refuses_a_port_on_another_sheet():
+    """Check on= refuses a port of a unit on no sheet or another sheet."""
+    fs, _ = _vessel_sheet()
+    other, vessel = _vessel_sheet()
+    loose = Vessel("V-9")
+    for end in (vessel.vent, loose.vent):
+        with pytest.raises(ValueError, match="not on 'Ends'"):
+            fs.add(Cap(), on=end)
+    assert not any(isinstance(u, EndFitting) for u in (*fs.units, *other.units))
+
+
+def _seats(seat: bool) -> list[tuple[str, float, float]]:
+    """Return where a pump train's units are drawn, with or without fittings seated."""
+    fs = Flowsheet("Seats")
+    pump = fs.add(Pump("P-1"))
+    vessel = fs.add(Vessel("V-101"))
+    if seat:
+        fs.add(BlindFlange(), on=vessel.vent)
+    fs.connect(vessel.outlet, pump.suction)
+    fs.connect(fs.add(Feed("Feed")).outlet, vessel.inlet)
+    if seat:
+        fs.add(Cap(), on=pump.discharge)
+    fs.route()
+    return [
+        (u.name, u.frame.x, u.frame.y)
+        for u in fs.units
+        if u.frame is not None and not isinstance(u, EndFitting)
+    ]
+
+
+def test_a_seated_fitting_takes_no_place_in_the_layout():
+    """Check seating fittings moves no unit of the sheet."""
+    assert _seats(True) == _seats(False)
