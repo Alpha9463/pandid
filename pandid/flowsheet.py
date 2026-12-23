@@ -2735,10 +2735,11 @@ class Flowsheet:
         afresh : bool
             Lay the sheet out from what the author has stated: first hold
             each balloon a ``via()`` line meets where it is drawn, drop
-            every route not drawn with ``via()`` and let go of each
-            controller route() hung beside its valve that no ``via()``
-            line meets; where the layout then draws a held balloon over
-            another unit, let go of it and lay the sheet out again.
+            every route not drawn with ``via()``, put back each tap route()
+            moved and let go of each controller route() hung beside its
+            valve that no ``via()`` line meets; where the layout then draws
+            a held balloon over another unit, let go of it and lay the
+            sheet out again.
         """
         from pandid.layout import ConstraintLayoutEngine, default_layout_engine
 
@@ -2748,7 +2749,7 @@ class Flowsheet:
             self._put_main()
         self._unhang()
         if afresh:
-            self._beside = self._beside_by_hand()
+            self._beside, self._spots = self._beside_by_hand(), {}
             for st in self.streams:
                 if st.route is not None and not st.route.manual:
                     st.route = None
