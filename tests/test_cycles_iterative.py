@@ -1,10 +1,13 @@
-"""Check that cycle breaking does not recurse per unit and marks what a recursive walk does."""
+"""Check which streams cycle breaking marks, and that it does not recurse per unit."""
 
 from __future__ import annotations
 
 import inspect
 import random
 import sys
+from collections.abc import Iterable
+
+import pytest
 
 from pandid import Flowsheet, units as U
 from pandid.layout.stages import process_streams, process_units
@@ -126,8 +129,8 @@ def _reference_recursive_marks(fs: Flowsheet) -> set[int]:
     return marks
 
 
-def _random_flowsheet(rng: random.Random, n_nodes: int) -> Flowsheet:
-    """Return a random flowsheet of pumps, mixers, splitters, feeds and products."""
+def _random_flowsheet(rng: random.Random, n_nodes: int, declared: float) -> Flowsheet:
+    """Return a random flowsheet, with a share of its streams declared recycles."""
     fs = Flowsheet("prop")
     out_slots = []
     in_slots = []
@@ -157,7 +160,7 @@ def _random_flowsheet(rng: random.Random, n_nodes: int) -> Flowsheet:
     rng.shuffle(out_slots)
     rng.shuffle(in_slots)
     for src, dst in zip(out_slots, in_slots):
-        fs.connect(src, dst, draw_as_recycle=rng.random() < 0.2)
+        fs.connect(src, dst, draw_as_recycle=rng.random() < declared)
     return fs
 
 
@@ -166,8 +169,8 @@ def test_iterative_marking_matches_recursive_reference_over_random_topologies():
     for seed in seeds:
         rng = random.Random(seed)
         n_nodes = rng.randint(3, 40)
-        fs_old = _random_flowsheet(random.Random(seed), n_nodes)
-        fs_new = _random_flowsheet(random.Random(seed), n_nodes)
+        fs_old = _random_flowsheet(random.Random(seed), n_nodes, 0)
+        fs_new = _random_flowsheet(random.Random(seed), n_nodes, 0)
         # Same seed, same construction order -> the two flowsheets have
         # the same units and streams in the same order.
         assert len(fs_old.streams) == len(fs_new.streams)
@@ -182,3 +185,119 @@ def test_iterative_marking_matches_recursive_reference_over_random_topologies():
             f"seed={seed} n_nodes={n_nodes}: recycle marking differs "
             f"between the recursive reference and the iterative walk"
         )
+
+
+def _on_a_loop(stream: Stream, streams: Iterable[Stream]) -> bool:
+    """Return whether streams lead from the end of a stream back to its start."""
+    onward = list(streams)
+    reached = {stream.dest.owner}
+    while more := {s.dest.owner for s in onward if s.source.owner in reached} - reached:
+        reached |= more
+    return stream.source.owner in reached
+
+
+def _cuts(fs: Flowsheet) -> set[tuple[str, str]]:
+    """Return the unit and nozzle each stream that cycle breaking marks leaves."""
+    break_cycles(fs)
+    return {(s.source.owner.name, s.source.name) for s in fs.streams if s.is_recycle}
+
+
+def _reordered(fs: Flowsheet, seed: int) -> Flowsheet:
+    """Return the same sheet with its units and streams given in another order."""
+    spec = fs.to_dict()
+    random.Random(seed).shuffle(spec["units"])
+    random.Random(seed).shuffle(spec["streams"])
+    return Flowsheet.from_dict(spec)
+
+
+def test_a_declared_recycle_is_cut_on_random_sheets():
+    """Check the cut of loops with and without a declared stream, over random topologies."""
+    moved = nested = 0
+    for seed in range(150):
+        rng = random.Random(seed)
+        fs = _random_flowsheet(rng, rng.randint(3, 40), 0.2)
+        walked = _reference_recursive_marks(fs)
+        plain = [s for s in fs.streams if not s.draw_as_recycle]
+        break_cycles(fs)
+        kept = [s for s in fs.streams if not s.is_recycle]
+        assert not any(_on_a_loop(s, kept) for s in kept), seed
+        for s in fs.streams:
+            if s.draw_as_recycle:
+                assert s.is_recycle or not _on_a_loop(s, [*plain, s]), seed
+                assert not s.is_recycle or _on_a_loop(s, fs.streams), seed
+            else:
+                assert s.is_recycle == (id(s) in walked and _on_a_loop(s, plain)), seed
+                moved += id(s) in walked and not s.is_recycle
+                nested += s.is_recycle
+    assert moved and nested
+
+
+def _loop(tags: str, declared: str, feed: str = "") -> Flowsheet:
+    """Return blocks joined in a loop, with the stream out of each declared block a recycle."""
+    fs = Flowsheet("loop")
+    blocks = {t: fs.add(U.Block(t, inputs=["W", "W"], outputs=["E"])) for t in tags}
+    for a, b in zip(tags, tags[1:] + tags[0]):
+        fs.connect(blocks[a].out_1, blocks[b].in_1, draw_as_recycle=a in declared)
+    if feed:
+        fs.connect(fs.add(U.Feed("F")).outlet, blocks[feed].in_2)
+    return fs
+
+
+@pytest.mark.parametrize(
+    ("tags", "declared", "feed", "cut"),
+    [
+        ("MRSK", "K", "M", "K"),
+        ("MRSK", "K", "S", "K"),
+        ("MRSK", "K", "", "K"),
+        ("MRSV", "SV", "M", "V"),
+        ("MRSV", "SV", "", "V"),
+        ("ZYXA", "XA", "", "A"),
+        ("MRSK", "RK", "M", "K"),
+        ("MRSK", "MRSK", "M", "K"),
+    ],
+)
+def test_a_loop_is_cut_at_its_last_declared_stream_in_any_order(
+    tags: str, declared: str, feed: str, cut: str
+) -> None:
+    """Check that one declared stream is cut, whatever order the sheet is written in."""
+    fs = _loop(tags, declared, feed)
+    for seed in range(12):
+        assert _cuts(_reordered(fs, seed)) == {(cut, "out_1")}, seed
+
+
+def test_overlapping_loops_are_each_cut_at_their_declared_stream() -> None:
+    """Check a loop inside another and two loops that share a unit."""
+    fs = Flowsheet("nested")
+    m, r, s = (fs.add(U.Block(t, inputs=["W"] * 3, outputs=["E"] * 3)) for t in "MRS")
+    fs.connect(fs.add(U.Feed("F")).outlet, m.in_1)
+    fs.connect(m.out_1, r.in_1)
+    fs.connect(r.out_1, s.in_1)
+    for a, b in ((r.out_2, m.in_2), (s.out_2, m.in_3), (s.out_3, r.in_2)):
+        fs.connect(a, b, draw_as_recycle=True)
+    for seed in range(12):
+        assert _cuts(_reordered(fs, seed)) == {("R", "out_2"), ("S", "out_2"), ("S", "out_3")}
+
+
+def test_a_declared_stream_on_no_loop_is_not_a_recycle() -> None:
+    """Check that a declared stream that closes nothing is laid out as any other."""
+    fs = Flowsheet("open")
+    a, b = fs.add(U.Pump("A")), fs.add(U.Pump("B"))
+    fs.connect(a.discharge, b.suction, draw_as_recycle=True)
+    assert _cuts(fs) == set()
+
+
+def test_a_declared_recycle_keeps_the_feed_end_first_whatever_the_add_order() -> None:
+    """Check that the return line runs right to left with the loop's units added in reverse."""
+    fs = Flowsheet("reactor loop")
+    k, s, r, m = (fs.add(U.Block(t, inputs=["W", "W"], outputs=["E", "E"])) for t in "KSRM")
+    fs.connect(k.out_1, m.in_2, draw_as_recycle=True)
+    fs.connect(fs.add(U.Feed("Purge gas")).outlet, s.in_2)
+    fs.connect(fs.add(U.Feed("F")).outlet, m.in_1)
+    fs.connect(m.out_1, r.in_1)
+    fs.connect(r.out_1, s.in_1)
+    fs.connect(s.out_1, k.in_1)
+    fs.connect(s.out_2, fs.add(U.Product("P")).inlet)
+    fs.layout()
+    columns = [u.frame.col for u in (m, r, s, k) if u.frame is not None]
+    assert columns == sorted(columns, key=lambda c: -1 if c is None else c)
+    assert len(set(columns)) == 4

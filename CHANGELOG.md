@@ -193,6 +193,9 @@ These are removed in 0.4.0.
 
 ### Fixed
 
+- A loop with a `draw_as_recycle` line is always cut at that line, whatever order
+  the sheet's units and lines are added in, so its units are laid out from the
+  line's destination round to its source.
 - A shared display's square in the field,
   `Instrument("FI", 301, variant="shared", display="field")`, is drawn without
   the central bar, and its spec reads back in the field.

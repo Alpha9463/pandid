@@ -9,10 +9,12 @@ if TYPE_CHECKING:
 
 
 def break_cycles(fs: "Flowsheet") -> None:
-    """Mark the back edges of the process graph as recycle streams.
+    """Mark the streams that cut every loop as recycle streams.
 
-    The depth-first walk starts from units with no incoming process
-    stream, then from any unit not yet reached.
+    A loop with a ``draw_as_recycle`` stream is cut there, and any other
+    loop at the back edge of a depth-first walk. The walk starts from
+    units with no incoming process stream, then from any unit not yet
+    reached.
 
     Parameters
     ----------
@@ -71,3 +73,80 @@ def break_cycles(fs: "Flowsheet") -> None:
             else:
                 stack.remove(u)
                 frames.pop()
+
+    _cut_declared([s for u in units for s in adj[u]])
+
+
+def _cut_declared(streams: list["Stream"]) -> None:
+    """Move the cut of each loop with a declared stream to that stream.
+
+    Of several declared streams on one loop, cut the one furthest from
+    the feeds, unless another closes a loop of its own.
+
+    Parameters
+    ----------
+    streams : list[Stream]
+        Process streams, their back edges marked.
+    """
+    declared = [s for s in streams if s.draw_as_recycle]
+    if not declared:
+        return
+    plain = [s for s in streams if not s.draw_as_recycle]
+
+    # Measure a loop no feed reaches from the units its declared streams return to.
+    returns = _steps(_sources(plain), streams)
+    steps = {**returns, **_steps(_sources(streams), streams)}
+    declared.sort(key=lambda s: (steps.get(s.source.owner, 0), s.source.owner.name, s.source.name))
+
+    for s in plain:
+        s._is_recycle = s._is_recycle and s.source.owner in _steps([s.dest.owner], plain)
+    kept = plain
+    for s in declared:
+        s._is_recycle = s.source.owner in _steps([s.dest.owner], kept)
+        if not s._is_recycle:
+            kept.append(s)
+
+
+def _sources(streams: list["Stream"]) -> list["Unit"]:
+    """List the units that streams leave and none enters.
+
+    Parameters
+    ----------
+    streams : list[Stream]
+        Streams to read.
+
+    Returns
+    -------
+    list[Unit]
+        Units with an outgoing stream and no incoming one.
+    """
+    entered = {s.dest.owner for s in streams}
+    return [s.source.owner for s in streams if s.source.owner not in entered]
+
+
+def _steps(starts: list["Unit"], streams: list["Stream"]) -> dict["Unit", int]:
+    """Count the streams from the nearest start to each unit reached.
+
+    Parameters
+    ----------
+    starts : list[Unit]
+        Units to start from.
+    streams : list[Stream]
+        Streams to follow downstream.
+
+    Returns
+    -------
+    dict[Unit, int]
+        Fewest streams from a start, by unit reached.
+    """
+    after: dict["Unit", list["Unit"]] = {}
+    for s in streams:
+        after.setdefault(s.source.owner, []).append(s.dest.owner)
+    steps = dict.fromkeys(starts, 0)
+    queue = list(steps)
+    for u in queue:
+        for v in after.get(u, []):
+            if v not in steps:
+                steps[v] = steps[u] + 1
+                queue.append(v)
+    return steps
