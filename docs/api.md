@@ -240,6 +240,29 @@ rough position, and a device with `at=` goes before any with a larger `at`.
 The line's resolved path determines where they are drawn. Pin a device with
 `pin()`, and a station with `x=` and `y=`.
 
+### End fittings
+
+```python
+from pandid import BlindFlange, Cap, Feed, Flowsheet, HoseConnection, Plug, Product, Tee, Valve, Vessel
+
+fs = Flowsheet("End fittings")
+vessel = fs.add(Vessel("V-101", inputs=2))
+fs.connect(fs.add(Feed("Feed")).outlet, vessel.in_1)
+tee = fs.add(Tee())
+fs.connect(vessel.outlet, tee.inlet)
+fs.connect(tee.outlet, fs.add(Product("Product")).inlet)
+drain = fs.add(Valve("HV-101"))
+fs.connect(tee.branch, drain.inlet)
+fs.add(BlindFlange(), on=vessel.in_2)
+fs.add(Cap(), on=vessel.vent)
+fs.add(Plug(), on=vessel.drain)
+fs.add(HoseConnection(), on=drain.outlet)
+```
+
+With a free port as `on=`, a `BlindFlange`, `Cap`, `Plug` or
+`HoseConnection` closes that nozzle or line end and is drawn on it, reaching
+out of its face. The port then takes no line. An end fitting has no tag.
+
 ### Automatic face selection
 
 `auto_faces=True` lets the engine choose among a symbol's movable port faces.
