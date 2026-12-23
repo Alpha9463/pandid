@@ -10,9 +10,11 @@ from pandid import (
     EndFitting,
     Feed,
     Flowsheet,
+    Heater,
     HoseConnection,
     Plug,
     Product,
+    Pump,
     Tee,
     Valve,
     Vessel,
@@ -317,3 +319,54 @@ def test_on_names_the_unit_given_for_a_port():
         ValueError, match=r"V-101 is a unit\. Give the port it closes, as on=V-101\.vent"
     ):
         fs.add(Cap(), on=vessel)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("port", ["signal", "energy", "drive"])
+def test_on_refuses_a_port_that_is_no_pipe(port: str):
+    """Check on= refuses a signal, energy or shaft port and leaves the sheet as it was."""
+    fs, vessel = _vessel_sheet()
+    if port == "signal":
+        end = fs.add_instrument("PI", 1, sensing=vessel).ports["sig_out"]
+    elif port == "energy":
+        end = fs.add(Heater("E-1")).utility_in
+    else:
+        end = fs.add(Pump("P-1")).drive
+    before = len(fs.units)
+    with pytest.raises(ValueError, match=f"is a {end.role} connection"):
+        fs.add(Cap(), on=end)
+    assert len(fs.units) == before
+
+
+def test_on_refuses_a_port_on_another_sheet():
+    """Check on= refuses a port of a unit on no sheet or another sheet."""
+    fs, _ = _vessel_sheet()
+    other, vessel = _vessel_sheet()
+    loose = Vessel("V-9")
+    for end in (vessel.vent, loose.vent):
+        with pytest.raises(ValueError, match="not on 'Ends'"):
+            fs.add(Cap(), on=end)
+    assert not any(isinstance(u, EndFitting) for u in (*fs.units, *other.units))
+
+
+def _seats(seat: bool) -> list[tuple[str, float, float]]:
+    """Return where a pump train's units are drawn, with or without fittings seated."""
+    fs = Flowsheet("Seats")
+    pump = fs.add(Pump("P-1"))
+    vessel = fs.add(Vessel("V-101"))
+    if seat:
+        fs.add(BlindFlange(), on=vessel.vent)
+    fs.connect(vessel.outlet, pump.suction)
+    fs.connect(fs.add(Feed("Feed")).outlet, vessel.inlet)
+    if seat:
+        fs.add(Cap(), on=pump.discharge)
+    fs.route()
+    return [
+        (u.name, u.frame.x, u.frame.y)
+        for u in fs.units
+        if u.frame is not None and not isinstance(u, EndFitting)
+    ]
+
+
+def test_a_seated_fitting_takes_no_place_in_the_layout():
+    """Check seating fittings moves no unit of the sheet."""
+    assert _seats(True) == _seats(False)
