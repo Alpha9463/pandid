@@ -266,3 +266,27 @@ def test_a_closed_nozzle_keeps_its_escape_clear():
     fs.add(Cap(), on=vessel.vent)
     fs.route()
     assert len(_nozzle_keepouts(fs)) == before + 1
+
+
+def test_an_overlap_with_a_seated_fitting_names_its_host():
+    """Check the cure for a seated fitting's overlap moves its host, not the fitting."""
+    fs, vessel = _vessel_sheet()
+    vessel.pin(x=300, y=200)
+    cap = fs.add(Cap(), on=vessel.vent)
+    fs.route()
+    assert cap.frame is not None
+    valve = fs.add(Valve("HV-9"))
+    valve.pin(x=cap.frame.x - 5, y=cap.frame.y - 8)
+    fs.route()
+    found = [i.message for i in fs.validate(diagram="p&id") if i.code == "unit-overlap"]
+    assert found and all("CAP is drawn on V-101.vent and moves with V-101" in m for m in found)
+    assert not any("on CAP" in m for m in found)
+
+
+def test_a_fitting_on_a_packaged_unit_is_in_its_package():
+    """Check a fitting drawn on a package member is not reported outside the package."""
+    fs, vessel = _vessel_sheet()
+    fs.add(Cap(), on=vessel.vent)
+    fs.package("PK-1", [vessel])
+    fs.route()
+    assert "package-encloses" not in [i.code for i in fs.validate(diagram="p&id")]
