@@ -838,6 +838,13 @@ def test_a_balloon_carries_its_letters_over_its_number():
     assert style["fillColor"] == "#ffffff"
 
 
+# A diamond's letters over its number: each line's font size and height.
+_TWO_LINES = "".join(
+    r'<div style="font-size:([\d.]+)px;line-height:([\d.]+)px">{}</div>'.replace("{}", part)
+    for part in ("{0}", "{1}")
+)
+
+
 @pytest.mark.parametrize("variant", ["default", "shared", "computer", "sis", "logic", "interlock"])
 @pytest.mark.parametrize("display", ["central", "subsidiary"])
 def test_a_barred_balloon_exports_its_location_bars(variant, display):
@@ -868,11 +875,27 @@ def test_a_barred_balloon_exports_its_location_bars(variant, display):
     tag = cells["u0"]
     offset = tag.find("mxGeometry/mxPoint[@as='offset']")
     if variant in ("sis", "logic", "interlock"):
-        # The number alone, moved down under the bars.
-        assert offset is not None and float(offset.get("y", 0)) >= 7 * h / sym.height
+        # Each line in a box of its own, the pair centred near the bars.
+        pitch = re.fullmatch(_TWO_LINES.format("LIC", "101"), tag.get("value") or "")
+        assert pitch is not None and float(pitch[2]) >= 9 * h / sym.height
+        assert offset is not None and abs(float(offset.get("y", 0))) < 2 * h / sym.height
     else:
         # Letters and number spread to clear the bars between them.
         assert "line-height" in (tag.get("value") or "")
+
+
+@pytest.mark.parametrize("display", ["field", "central", "subsidiary"])
+def test_a_diamond_exports_its_lettering_at_the_sheets_sizes(display):
+    """Check that draw.io letters a long trip tag in the same font sizes as the sheet."""
+    fs = Flowsheet("i")
+    fs.add(units.Instrument("PDSHH", 1204, variant="sis", display=display))
+    sheet = re.findall(r'font-size="([\d.]+)"[^>]*>(PDSHH|1204)<', fs.to_svg(check=False))
+    lines = re.fullmatch(
+        _TWO_LINES.format("PDSHH", "1204"), _cells(fs, check=False)["u0"].get("value") or ""
+    )
+    assert lines is not None and [float(lines[1]), float(lines[3])] == [
+        float(size) for size, _ in sheet
+    ]
 
 
 def test_only_the_balloons_are_drawn_opaque():
@@ -910,10 +933,10 @@ def test_a_trip_balloon_keeps_the_square_around_its_diamond(variant):
     fs.layout()
     cells = _cells(fs, check=False)
     square, diamond = cells["u0"], cells["u0-in"]
-    # The square is the cell: it carries the number and is draw.io's default vertex.
+    # The square is the cell: it carries the tag and is draw.io's default vertex.
     assert "shape" not in _style(square)
     assert _style(square)["rounded"] == "0"
-    assert square.get("value") == "301"
+    assert re.fullmatch(_TWO_LINES.format("Z", "301"), square.get("value") or "")
     assert _style(square)["fillColor"] == "#ffffff", "a balloon is opaque"
 
     # The diamond is inscribed in it, is scenery, and draws no second fill.
@@ -934,7 +957,7 @@ def test_a_trip_balloon_keeps_the_square_around_its_diamond(variant):
     plain.layout()
     bare = _cells(plain, check=False)
     assert _style(bare["u0"])["shape"] == "rhombus"
-    assert bare["u0"].get("value") == "302"
+    assert re.fullmatch(_TWO_LINES.format("Z", "302"), bare["u0"].get("value") or "")
     assert "u0-in" not in bare
 
 

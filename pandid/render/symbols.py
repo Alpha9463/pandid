@@ -1115,6 +1115,124 @@ def location_bars(balloon: Symbol, name: str,
     return replace(balloon, svg=svg.removesuffix("</g>") + lines + "</g>")
 
 
+# Lettering of the balloons, and of the diamonds of the trip and logic
+# ones, whose text is fitted to them.
+
+# Font size of a loop number.
+_LOOP_TYPE = 11.0
+
+# Heights of capitals above and below the middle of their line, and
+# their sum, in ems.
+_CAP_ABOVE, _CAP_BELOW, _CAP_HEIGHT = 0.46, 0.26, 0.72
+
+# Reach of a diamond's lettering: |x| + |y| from its centre, inside the
+# outline. This and the lengths below are for a balloon 40 across.
+_DIAMOND_REACH = 18.0
+
+# Smallest font size a diamond's lettering is fitted down to.
+_DIAMOND_TYPE_MIN = 5.5
+
+# Space between the letters and the number in a diamond without a
+# location bar, and the letters' baseline there, below the centre.
+_DIAMOND_LEADING, _DIAMOND_BASELINE = 1.6, -1.1
+
+# Clear height either side of the centre of a diamond with location
+# bars, by display.
+_DIAMOND_BAR_CLEAR = {"central": 1.6, "subsidiary": 3.5}
+
+
+def balloon_tag(unit) -> "tuple[str, str]":
+    """Return the letters, in capitals, and the number a balloon draws.
+
+    Parameters
+    ----------
+    unit : Unit
+        Balloon.
+
+    Returns
+    -------
+    tuple[str, str]
+        Letters and loop number, either of them empty.
+    """
+    from pandid.units import Instrument, split_tag
+
+    letters, number = ((unit.type, unit.number) if isinstance(unit, Instrument)
+                       else split_tag(unit.tag))
+    return letters.upper(), "" if number is None else str(number)
+
+
+def diamond_lettering(unit) -> "list[tuple[str, float, float, bool]]":
+    """Return the lines lettered in a trip or logic balloon's diamond.
+
+    The letters go over the loop number (ISO 15519-2 5.1.2), either side
+    of any location bars; one of them alone is centred without bars. A
+    line too wide for the diamond is lettered smaller, down to
+    ``_DIAMOND_TYPE_MIN``.
+
+    Parameters
+    ----------
+    unit : Unit
+        Balloon, laid out.
+
+    Returns
+    -------
+    list[tuple[str, float, float, bool]]
+        Each line's text, height from the balloon's centre, font size
+        and whether it is bold.
+    """
+    from pandid.render.furniture import text_width
+
+    letters, number = balloon_tag(unit)
+    grown = min(unit.frame.w, unit.frame.h) / 40
+    reach, leading, baseline = (grown * length for length in (
+        _DIAMOND_REACH, _DIAMOND_LEADING, _DIAMOND_BASELINE))
+    display = getattr(unit, "display", "field")
+    clear = grown * _DIAMOND_BAR_CLEAR[display] if display in _DIAMOND_BAR_CLEAR else None
+    lines = [(text, size, bold, text_width(text, size, bold=bold) / 2)
+             for text, size, bold in ((letters, _TAG_TYPE, True), (number, _LOOP_TYPE, False))
+             if text]
+
+    def fitted(size: float, scale: float) -> float:
+        """Return a font size scaled down to fit, never up.
+
+        Parameters
+        ----------
+        size : float
+            Nominal font size.
+        scale : float
+            Largest scale that fits.
+
+        Returns
+        -------
+        float
+            Font size, to a tenth.
+        """
+        return min(size, max(_DIAMOND_TYPE_MIN, math.floor(size * scale * 10) / 10))
+
+    if clear is None and len(lines) == 2:
+        # Both lines take one scale, and the pair moves up or down until
+        # all four corners of each are inside the diamond.
+        (inner, upper), (nearer, lower) = ((half, half + _CAP_HEIGHT * size)
+                                           for _text, size, _bold, half in lines)
+        scale = min(1.0, (2 * reach - leading) / (upper + lower),
+                    2 * reach / (upper + inner), 2 * reach / (lower + nearer))
+        base = max(scale * upper - reach,
+                   min(baseline, reach - leading - scale * lower))
+        above, below = fitted(_TAG_TYPE, scale), fitted(_LOOP_TYPE, scale)
+        return [(letters, base - _CAP_BELOW * above, above, True),
+                (number, base + leading + _CAP_ABOVE * below, below, False)]
+    out = []
+    for text, size, bold, half in lines:
+        if clear is None:
+            size = fitted(size, reach / (half + _CAP_ABOVE * size))
+            dy = 0.0
+        else:
+            size = fitted(size, (reach - clear) / (half + _CAP_HEIGHT * size))
+            dy = -clear - _CAP_BELOW * size if bold else clear + _CAP_ABOVE * size
+        out.append((text, dy, size, bold))
+    return out
+
+
 # Faces in drawing order.
 _BLOCK_FACES = ("W", "E", "N", "S")
 

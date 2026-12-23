@@ -298,6 +298,10 @@ class Unit:
     # Attributes __setattr__ refuses to reassign after __init__.
     _FIXED_AT_CONSTRUCTION: frozenset[str] = frozenset()
 
+    # Constructor options that share their name with a port. __setattr__
+    # refuses text or None assigned to one.
+    _PORT_OPTIONS: frozenset[str] = frozenset()
+
     # Composition parts, redrawn when the variant is reassigned.
     _composition: "tuple[_Part, ...]" = ()
 
@@ -468,6 +472,23 @@ class Unit:
         if fs is not None:
             fs._invalidate_layout()
 
+    def _instead_of_assigning(self, name: str, value: Any) -> str:
+        """Return what to do instead of assigning a fixed attribute.
+
+        Parameters
+        ----------
+        name : str
+            Attribute fixed at construction.
+        value : Any
+            Value assigned to it.
+
+        Returns
+        -------
+        str
+            One sentence or two for the refusal.
+        """
+        return f"Build a new {type(self).__name__} with {name}={value!r} instead."
+
     def __setattr__(self, name: str, value: Any) -> None:
         """Set an attribute, marking layout stale for a layout input.
 
@@ -488,7 +509,8 @@ class Unit:
             and finite, or a reassigned ``variant`` cannot carry the
             unit's parts, manholes or sockets.
         AttributeError
-            If an attribute fixed at construction is reassigned.
+            If an attribute fixed at construction, or a port, is
+            reassigned.
 
         Warns
         -----
@@ -505,13 +527,21 @@ class Unit:
                     f"drawn into a box with a positive, finite {name}, or "
                     f"{name}=None to size itself"
                 )
-        if name in self._FIXED_AT_CONSTRUCTION and name in self.__dict__:
+        now = self.__dict__.get(name)
+        if (name in self._FIXED_AT_CONSTRUCTION and name in self.__dict__
+                or name in self._PORT_OPTIONS and (value is None or isinstance(value, str))):
             raise AttributeError(
                 f"{self.name}: {name} is read-only. It is read once, in "
                 f"__init__, to build the nozzles and artwork that describe "
                 f"what this {type(self).__name__} is; reassigning it would "
-                f"leave the drawing disagreeing with the object. Build a new "
-                f"{type(self).__name__} with {name}={value!r} instead."
+                f"leave the drawing disagreeing with the object. "
+                f"{self._instead_of_assigning(name, value)}"
+            )
+        # A port, or a name such as ``feed`` for a lone ``feed_1``.
+        if isinstance(now, Port) and value is not now:
+            raise AttributeError(
+                f"{self.name}: {name} is a port, and assigning to it would draw "
+                f"nothing. Connect a stream to it with fs.connect()."
             )
         old = self.__dict__.get(name)
         super().__setattr__(name, value)
@@ -1561,6 +1591,7 @@ class Valve(_NormallyPositioned):
     actuator: Port
 
     kind = "valve"
+    _PORT_OPTIONS = frozenset({"actuator"})
     ACTUATOR = ""
     # __init__ adds the ports from _VARIANT_PORTS.
     PORTS: list[tuple[str, str, str]] = []
@@ -1679,6 +1710,34 @@ class Valve(_NormallyPositioned):
         variant = self.VARIANT_ALIASES.get(variant, variant)
         _check_stem(name, variant, actuator)
         return variant, actuator, retired
+
+    def _instead_of_assigning(self, name: str, value: Any) -> str:
+        """Return what to do instead of assigning a fixed attribute.
+
+        Parameters
+        ----------
+        name : str
+            Attribute fixed at construction.
+        value : Any
+            Value assigned to it.
+
+        Returns
+        -------
+        str
+            One sentence or two for the refusal.
+        """
+        from pandid.render.symbols import ACTUATORS, STEM_FOOT
+
+        if value and value not in ACTUATORS:
+            return ("Build a new valve with actuator= one of "
+                    f"{', '.join(repr(a) for a in ACTUATORS)} instead.")
+        if value and self.variant not in STEM_FOOT:
+            return (f"The {self.variant!r} body takes no actuator. For a valve that does, "
+                    f"build {_actuated_call(self.name, 'default', value, {})}.")
+        if value is None or (self.variant, value) == ("knife", "handwheel"):
+            return "Build a new valve without actuator= instead."
+        return (f"Build {_actuated_call(self.name, self.variant, value, {})} instead, "
+                f"with the rest of this valve's arguments.")
 
     def _check_parts(self) -> None:
         """Refuse an actuator the variant cannot carry.
@@ -3451,6 +3510,7 @@ class Tee(Unit):
     branch: Port
 
     kind = "tee"
+    _PORT_OPTIONS = frozenset({"branch"})
     PORTS = [("inlet", "inlet", "process"), ("outlet", "outlet", "process")]
 
     DEFAULT_NAME = "TEE"
@@ -3475,6 +3535,26 @@ class Tee(Unit):
             )
         super().__init__(name or self.DEFAULT_NAME, variant=variant, **options)
         self._add_port("branch", branch, "process")
+
+    def _instead_of_assigning(self, name: str, value: Any) -> str:
+        """Return what to do instead of assigning a fixed attribute.
+
+        Parameters
+        ----------
+        name : str
+            Attribute fixed at construction.
+        value : Any
+            Value assigned to it.
+
+        Returns
+        -------
+        str
+            One sentence or two for the refusal.
+        """
+        if value in self.BRANCH_DIRECTIONS:
+            return super()._instead_of_assigning(name, value)
+        choices = " or ".join(f"branch={d!r}" for d in self.BRANCH_DIRECTIONS)
+        return f"Build a new Tee with {choices} instead."
 
     @property
     def branch_direction(self) -> str:
@@ -6304,7 +6384,7 @@ class Reactor(_SeriesFamilies):
         if agitator is not None:
             self.drive = self._add_port("drive", "inlet", "energy")
         self.feeds = tuple(self._add_port(feed, "inlet", "feed") for feed in names)
-        if n_feeds == 1:
+        if n_feeds == 1 and "feed" not in self.ports:
             self.feed = self.feeds[0]
         self._init_families()
 
@@ -6521,7 +6601,7 @@ class Separator(_SeriesFamilies):
             )
         # Feeds come before the draws.
         self.feeds = tuple(self._add_port(feed, "inlet", "feed") for feed in names)
-        if n_feeds == 1:
+        if n_feeds == 1 and "feed" not in self.ports:
             self.feed = self.feeds[0]
         for spec in self._variant_ports(self.variant):
             self._add_port(*spec)
@@ -6662,7 +6742,7 @@ class Column(_SeriesFamilies):
         )
         self.feeds = tuple(self._add_port(feed, "inlet", "feed") for feed in names)
         self.draws = tuple(self._add_port(draw, "outlet", "draw") for draw in draw_names)
-        if n_feeds == 1:
+        if n_feeds == 1 and "feed" not in self.ports:
             self.feed = self.feeds[0]
         self.feed_stages = feed_stages
         self.draw_stages = draw_stages
