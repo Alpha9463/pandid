@@ -1107,9 +1107,13 @@ class Flowsheet:
 
         if isinstance(unit, EndFitting) and on is not None:
             if not isinstance(on, Port):
+                from pandid.units import Unit
+
+                given, example = ((f"{on.name} is a unit", f"{on.name}.{next((n for n, p in on.ports.items() if p.stream is None), 'outlet')}")
+                                  if isinstance(on, Unit) else ("not a line", "valve.outlet"))
                 raise ValueError(
-                    f"{unit.name}: an end fitting closes a free nozzle or line end, not a "
-                    f"line. Give the port it closes, as on=valve.outlet")
+                    f"{unit.name}: an end fitting closes a free nozzle or line end, "
+                    f"{given}. Give the port it closes, as on={example}")
             if at is not None:
                 raise ValueError(f"{unit.name}: at= is a position on a line, and "
                                  f"on={on.owner.name}.{on.name} is a nozzle")
@@ -1181,10 +1185,13 @@ class Flowsheet:
             If the port is not a free pipe end on this sheet, or the
             fitting cannot join the sheet.
         """
-        from pandid.units import _closer
+        from pandid.units import _closer, _placed_by_port
 
         where = f"{port.owner.name}.{port.name}"
         self._refuse_foreign("on", port)
+        for call, stated in (("pin", unit._pin is not None), ("nozzle", unit._port_faces)):
+            if stated:
+                raise ValueError(_placed_by_port(unit, call))
         closer = _closer(port)
         if closer is not None:
             raise ValueError(f"{unit.name}: {closer.name} already closes {where}")

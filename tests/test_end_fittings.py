@@ -290,3 +290,30 @@ def test_a_fitting_on_a_packaged_unit_is_in_its_package():
     fs.package("PK-1", [vessel])
     fs.route()
     assert "package-encloses" not in [i.code for i in fs.validate(diagram="p&id")]
+
+
+@pytest.mark.parametrize("call", ["nozzle", "pin"])
+def test_a_fitting_is_placed_only_by_the_port_it_closes(call: str):
+    """Check a seated fitting refuses nozzle() and pin(), and a placed one is not seated."""
+    fs, vessel = _vessel_sheet()
+    cap = fs.add(Cap(), on=vessel.vent)
+    with pytest.raises(ValueError, match="placed by the port it closes"):
+        if call == "nozzle":
+            cap.nozzle("inlet", "W")
+        else:
+            cap.pin(x=500, y=500)
+    assert cap._port_faces == {} and cap.pin_ is None
+    placed = Plug().nozzle("inlet", "W") if call == "nozzle" else Plug().pin(x=500, y=500)
+    before = len(fs.units)
+    with pytest.raises(ValueError, match=f"takes no {call}"):
+        fs.add(placed, on=vessel.drain)
+    assert len(fs.units) == before and placed.on is None
+
+
+def test_on_names_the_unit_given_for_a_port():
+    """Check on= with a unit says to give one of its ports."""
+    fs, vessel = _vessel_sheet()
+    with pytest.raises(
+        ValueError, match=r"V-101 is a unit\. Give the port it closes, as on=V-101\.vent"
+    ):
+        fs.add(Cap(), on=vessel)  # type: ignore[arg-type]
