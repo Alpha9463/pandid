@@ -253,6 +253,51 @@ def _move_cure(u) -> str:
     return f"{_seat(u)}Move {_placer(u).name} clear of it: {_pin_call(u)}"
 
 
+def _misread_taps(fs) -> list["Issue"]:
+    """Return a warning for each tap line along a pipe or through a motor.
+
+    Parameters
+    ----------
+    fs : Flowsheet
+        Drawn sheet.
+
+    Returns
+    -------
+    list[Issue]
+        One ``tap-along-line`` for each balloon whose tap line runs along
+        a process line it does not tap, and one ``tap-through-motor`` for
+        each whose tap line runs through its own unit's motor.
+    """
+    from pandid.layout.attach import is_attached
+    from pandid.layout.taps import misread_taps, open_face
+    from pandid.streams import Stream
+
+    found, seen = [], set()
+    for inst, at in misread_taps(fs):
+        if isinstance(at, Stream):
+            code, said = "tap-along-line", (f"along stream {at.name}, so it reads as "
+                                            f"tapping that line")
+        elif at is inst.host:
+            code, said = "tap-through-motor", (f"through {at.name}'s motor, so it reads as "
+                                               f"tapping the motor")
+        else:
+            continue
+        if (id(inst), code) in seen:
+            continue
+        seen.add((id(inst), code))
+        cure, pin, host = _move_cure(inst), inst.pin_, inst.host
+        if (host is not None and not isinstance(host, Stream) and not is_attached(host)
+                and not getattr(inst, "taps", None)
+                and (pin is None or (pin.x is None and pin.y is None))
+                and (face := open_face(inst, host))):
+            kept = f", relation={inst.relation!r}" if inst.relation != "sensing" else ""
+            cure = (f"{host.name}'s {face} face has room: call .attach(<the "
+                    f"{host.name} unit>, face={face!r}{kept}) on {inst.name}")
+        found.append(Issue("warning", code,
+                           f"{inst.name}'s tap line is drawn {said}. {cure}"))
+    return found
+
+
 def _taps_off_wall(fs) -> list["Issue"]:
     """Return an error for each balloon whose ``taps=`` leave the placed wall.
 
@@ -1786,6 +1831,11 @@ def geometry_issues(fs: "Flowsheet", *, arrows: bool = True,
                         f"{inst.name}'s tap line is drawn through {u.name}. "
                         f"{_move_cure(inst)}"))
                     break
+
+        # Soft: a tap line along a pipe it does not tap, or through its own
+        # unit's motor.
+        if notes:
+            warnings += _misread_taps(fs)
 
         # Hard: a process tap off the straight wall it is drawn on.
         errors += _taps_off_wall(fs)

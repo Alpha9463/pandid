@@ -82,6 +82,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a note or table placed with `position=`, and names what to move.
 - `validate()` warns `tap-crosses-unit` when a balloon's tap line is drawn
   through a unit other than its own, and names the pin that moves it clear.
+- `validate()` warns `tap-along-line` when a balloon's tap line runs along a
+  pipe it does not tap, and `tap-through-motor` when it runs through its own
+  unit's motor, and says where to attach it instead.
 - `fs.line_list()`, `fs.equipment_list()` and `fs.instrument_index()` return
   the sheet's schedules as rows, ready for `csv.DictWriter` or pandas.
 - `Document([fs1, fs2]).validate()` checks a set of sheets against each other:
@@ -368,6 +371,11 @@ These are removed in 0.4.0.
   near=lt)` on a pinned `LT`, is no longer drawn across that balloon's tap line.
 - A balloon attached with `face=` to a face whose middle a line leaves from taps
   the face beside that nozzle, so its tap line no longer runs along the pipe.
+- `route()` moves a balloon's tap off a pipe, a motor or another unit its tap
+  line is drawn on, to a clear spot on its stated face or upstream on its line,
+  so a flow loop no longer taps its own valve. A gauge or low level switch keeps
+  off the vessel's top, and a high one off its bottom. A stated `at=` is kept, and
+  nothing moves where the sheet would draw worse.
 - Notes, legends, the title block and the stream table dock clear of every tag
   and of the `NC` and fail-position letters beside a unit, and a fitted sheet
   reaches past them, so the `FC` under a valve with `fail="closed"` is no longer

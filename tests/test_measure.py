@@ -8,6 +8,7 @@ import pytest
 
 from pandid import Feed, Flowsheet, Product, Vessel
 from pandid.geometry import Route
+from pandid.render.svg import tap_lines, tap_route
 from pandid.units import Instrument
 
 from _render_cases import _script
@@ -189,6 +190,14 @@ def _off_line(fs: Flowsheet) -> None:
     balloon.tap = (balloon.tap[0], balloon.tap[1] + 5)
 
 
+def _along_signal(fs: Flowsheet) -> None:
+    """Draw a signal over the balloon's tap line."""
+    ((balloon, tap, centre),) = tap_lines(fs)
+    route = tap_route(balloon, tap, centre)
+    fs.streams[-1].kind = "electric"
+    fs.streams[-1].route = Route([route[0], route[-1]])
+
+
 def _detached(fs: Flowsheet) -> None:
     """Start an automatic route away from its nozzle."""
     fs.streams[0].route = Route([(230, 230), (600, 210)])
@@ -205,6 +214,7 @@ def _off_sheet(fs: Flowsheet) -> None:
     ("damage", "flaw"),
     [
         (_off_line, "tap-off-line"),
+        (_along_signal, "tap-along-signal"),
         (_detached, "detached-endpoint"),
         (_off_sheet, "unit-off-sheet"),
     ],
