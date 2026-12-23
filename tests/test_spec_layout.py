@@ -180,6 +180,17 @@ def test_the_layout_keeps_the_state_route_left_out_of_its_readable_keys() -> Non
     assert state["fallback"]
 
 
+def test_a_layout_from_before_taps_moved_is_read_without_its_route_state() -> None:
+    """Check that engine 1's route_state, which holds no tap spots, is left unread."""
+    fs = _frozen(_bank(pumps=2), 6)
+    spec = json.loads(json.dumps(fs.to_dict()))
+    spec["layout"]["engine"] = 1
+    again = Flowsheet.from_dict(spec)
+    again.route()
+    assert _drawn(again) == _drawn(fs)
+    assert "route_state" not in again.to_dict()["layout"]
+
+
 @pytest.mark.parametrize(("spoil", "edit"), [("engine", "face"), ("route_state", "layout")])
 def test_a_layout_read_without_its_route_state_draws_as_saved_and_edits_afresh(
     spoil: str, edit: str

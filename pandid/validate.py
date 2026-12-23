@@ -269,7 +269,7 @@ def _misread_taps(fs) -> list["Issue"]:
         each whose tap line runs through its own unit's motor.
     """
     from pandid.layout.attach import is_attached
-    from pandid.layout.taps import empty_face, misread_taps
+    from pandid.layout.taps import misread_taps, open_face
     from pandid.streams import Stream
 
     found, seen = [], set()
@@ -289,9 +289,9 @@ def _misread_taps(fs) -> list["Issue"]:
         if (host is not None and not isinstance(host, Stream) and not is_attached(host)
                 and not getattr(inst, "taps", None)
                 and (pin is None or (pin.x is None and pin.y is None))
-                and (face := empty_face(inst, host))):
+                and (face := open_face(inst, host))):
             kept = f", relation={inst.relation!r}" if inst.relation != "sensing" else ""
-            cure = (f"Nothing is on {host.name}'s {face} face: call .attach(<the "
+            cure = (f"{host.name}'s {face} face has room: call .attach(<the "
                     f"{host.name} unit>, face={face!r}{kept}) on {inst.name}")
         found.append(Issue("warning", code,
                            f"{inst.name}'s tap line is drawn {said}. {cure}"))

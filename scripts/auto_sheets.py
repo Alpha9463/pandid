@@ -71,6 +71,26 @@ def simple_cooler() -> P.Flowsheet:
     return fs
 
 
+def heater() -> P.Flowsheet:
+    """Build a steam heater with a loop on its outlet and an indicator.
+
+    Returns
+    -------
+    pandid.Flowsheet
+        The sheet, not laid out.
+    """
+    fs = P.Flowsheet("Steam heater")
+    f, o, st, c = _flags(fs, "<Feed", ">Product", "<Steam", ">Cond")
+    e = fs.add(P.ShellAndTubeExchanger("E-111"))
+    fs.connect(f, e.tube_in)
+    out = fs.connect(e.tube_out, o)
+    steam = fs.connect(st, e.shell_in)
+    fs.connect(e.shell_out, c)
+    _loops(fs, ("T", 111, out, steam))
+    fs.add_instrument("TI", 112, sensing=e)
+    return fs
+
+
 def pump_spare() -> P.Flowsheet:
     """Build a tank with duty and standby pumps and a minimum-flow recycle.
 
@@ -406,6 +426,7 @@ def relief_drum() -> P.Flowsheet:
 #: Builder of each sheet by name.
 SHEETS = {
     "simple_cooler": simple_cooler,
+    "heater": heater,
     "relief_drum": relief_drum,
     "pump_spare": pump_spare,
     "column_plain": partial(column, controls=False),

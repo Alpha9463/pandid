@@ -2914,8 +2914,10 @@ class Flowsheet:
         through its own unit's motor or through another unit is tapped at
         each of its clear spots in turn, on its stated face, any face where
         none is stated, or upstream first on a line with no ``at=`` stated.
-        The first is kept with which fewer tap lines run so, no tap leaves
-        its line and no crossing, bend, fallback, finding or clash grows.
+        A level tag with no face stated takes a side first, and a low or
+        high one the half it measures. The first is kept with which fewer
+        tap lines run so, no tap leaves its line and no crossing, bend,
+        fallback, finding or clash grows.
 
         Last, with the default router and layout engine, a drawing that
         reaches past the sheet's top or left edge is moved onto the sheet
@@ -3638,14 +3640,17 @@ class Flowsheet:
         """Move each tap drawn on something it does not measure to the
         first of its spots that draws better.
 
+        Every such balloon is first moved to its best spot together, kept
+        only where that clears them all. Otherwise each is moved in turn.
         A tap drawn through a balloon is also cleared by moving that
         balloon's. The balloon moved, the balloons hung from it, their
         lines, the lines of the unit it hangs from and those that pass its
-        old place are drawn again, and all else is held; where no spot
+        old place are drawn again, and all else is held. Where no spot
         draws better so, every balloon and line is drawn again with it at
-        its best spot. A move is kept only if fewer taps are
-        misread (:func:`~pandid.layout.taps.misread_taps`), no tap leaves
-        its line, and nothing :func:`~pandid.routing.lanes._score`,
+        its best spot, for the first :data:`~pandid.layout.taps.MAX_WHOLE`
+        such balloons. A move is kept only if fewer taps are misread
+        (:func:`~pandid.layout.taps.misread_taps`), no tap leaves its
+        line, and nothing :func:`~pandid.routing.lanes._score`,
         :func:`~pandid.layout.taps.taps_over_lines` or
         :func:`~pandid.layout.taps.tap_marks` counts grows, a balloon on a
         tag being counted where the tag is drawn.
@@ -3655,68 +3660,112 @@ class Flowsheet:
         router : object
             Router with ``route(fs)``.
         """
-        from pandid.layout.attach import _attachment
+        from pandid.layout.attach import _anchor, _attachment
         from pandid.layout.control import _flaws, _taps_off
-        from pandid.layout.taps import misread_taps, tap_marks, tap_spots, taps_over_lines
+        from pandid.layout.taps import (
+            MAX_WHOLE, misread_taps, tap_marks, tap_spots, taps_over_lines)
         from pandid.routing.lanes import _line_counts
         from pandid.units import Instrument
 
+        misread = misread_taps(self)
+        if not misread:
+            return
         # Quickest first; each is counted only where those before it pass.
         measures = (_line_counts, _flaws, taps_over_lines, tap_marks)
+        before: list[Counter[str]] = []
+        off = _taps_off(self)
+
+        def move(spots: "dict[Instrument, tuple[str | None, float]]", whole: bool,
+                 most: int) -> bool:
+            """Draw balloons at new spots, or put the drawing back.
+
+            Parameters
+            ----------
+            spots : dict[Instrument, tuple[str or None, float]]
+                Each balloon to move, with its spot.
+            whole : bool
+                Whether to draw every balloon and line again.
+            most : int
+                Misread taps the drawing may keep.
+
+            Returns
+            -------
+            bool
+                Whether the moves were kept.
+            """
+            nonlocal misread, before, off
+            was = self._geometry(), self._spots
+            settled = self.route_converged
+            self._spots = {**self._spots, **{
+                id(u): (spot, _attachment(u)) for u, spot in spots.items()}}
+            left: list = []
+            kept = (self._redraw_balloons(router, list(spots), whole)
+                    and self.route_converged >= settled
+                    and len(left := misread_taps(self)) <= most and _taps_off(self) <= off)
+            after: list[Counter[str]] = []
+            for k, measure in enumerate(measures if kept else ()):
+                after.append(measure(self))
+                if k == len(before):
+                    now = self._geometry(), self._spots
+                    self._put_geometry(was[0], keep_manual=False)
+                    self._spots = was[1]
+                    before.append(measure(self))
+                    self._put_geometry(now[0], keep_manual=False)
+                    self._spots = now[1]
+                if any(n > before[k][code] for code, n in after[k].items()
+                       if code != "unit-on-tag"):
+                    kept = False
+                    break
+            if kept:
+                misread, before, off = left, after, _taps_off(self)
+            else:
+                self._put_geometry(was[0], keep_manual=False)
+                self._spots = was[1]
+            return kept
+
+        best: dict[Instrument, tuple[str | None, float]] = {}
+        drawn, held = self._geometry(), self._spots
+        for inst in dict.fromkeys(inst for inst, _ in misread):
+            if choices := tap_spots(inst):
+                best[inst] = choices[0]
+                # The next balloon's spots keep clear of this one's.
+                self._spots = {**self._spots, id(inst): (choices[0], _attachment(inst))}
+                anchor = _anchor(inst)
+                inst.tap = anchor[0] if anchor is not None else inst.tap
+        self._put_geometry(drawn, keep_manual=False)
+        self._spots = held
+        if len(best) > 1 and move(best, False, 0):
+            return
         tried: set[int] = set()
         failed: set[tuple] = set()
-        before: list[Counter[str]] = []
-        misread, off = misread_taps(self), None
+        wholes = 0
         while bad := [pair for pair in misread if id(pair[0]) not in tried]:
             tried.add(id(bad[0][0]))
             # A tap through a balloon is cleared by moving either.
             spots = {u: tap_spots(u) for u in bad[0] if isinstance(u, Instrument)}
             moves = [(u, spot, False) for u in spots for spot in spots[u]]
-            for inst, spot, whole in moves + [(u, spots[u][0], True) for u in spots if spots[u]]:
-                if (inst, spot, whole) in failed:
+            if wholes < MAX_WHOLE:
+                moves += [(u, spots[u][0], True) for u in spots if spots[u]]
+            for trial in moves:
+                if trial in failed:
                     continue
-                if off is None:
-                    off = _taps_off(self)
-                was = self._geometry(), self._spots
-                settled = self.route_converged
-                self._spots = {**self._spots, id(inst): (spot, _attachment(inst))}
-                left: list = []
-                kept = (self._redraw_balloon(router, inst, whole)
-                        and self.route_converged >= settled
-                        and len(left := misread_taps(self)) < len(misread)
-                        and _taps_off(self) <= off)
-                after: list[Counter[str]] = []
-                for k, measure in enumerate(measures if kept else ()):
-                    after.append(measure(self))
-                    if k == len(before):
-                        now = self._geometry(), self._spots
-                        self._put_geometry(was[0], keep_manual=False)
-                        self._spots = was[1]
-                        before.append(measure(self))
-                        self._put_geometry(now[0], keep_manual=False)
-                        self._spots = now[1]
-                    if any(n > before[k][code] for code, n in after[k].items()
-                           if code != "unit-on-tag"):
-                        kept = False
-                        break
-                if kept:
-                    misread, before, off = left, after, _taps_off(self)
+                inst, spot, whole = trial
+                wholes += whole
+                if move({inst: spot}, whole, len(misread) - 1):
                     failed.clear()
                     break
-                failed.add((inst, spot, whole))
-                self._spots = was[1]
-                self._put_geometry(was[0], keep_manual=False)
+                failed.add(trial)
 
-    def _redraw_balloon(self, router, inst: "Instrument", whole: bool) -> bool:
-        """Place a balloon and the balloons hung from it again, and route
+    def _redraw_balloons(self, router, insts: "list[Instrument]", whole: bool) -> bool:
+        """Place balloons and the balloons hung from them again, and route
         the lines this touches, holding all else as drawn.
 
         Parameters
         ----------
         router : object
             Router with ``route(fs)``.
-        inst : Instrument
-            Attached balloon.
+        insts : list[Instrument]
+            Attached balloons.
         whole : bool
             Whether to place every balloon and route every line instead.
 
@@ -3725,18 +3774,21 @@ class Flowsheet:
         bool
             Whether it was drawn without raising.
         """
-        from pandid.layout.attach import (MAX_PLACEMENT_PASSES, MIN_ESCAPE, stream_path)
+        from pandid.layout.attach import (
+            MAX_PLACEMENT_PASSES, MIN_ESCAPE, _attachment, stream_path)
         from pandid.layout.conflicts import segment_crosses_box
         from pandid.layout.control import place_control
         from pandid.layout.stages import is_control
+        from pandid.layout.taps import kept_spot
         from pandid.portgeom import unit_box
         from pandid.render.symbols import ARROWHEAD
-        from pandid.units import Unit
+        from pandid.units import Instrument, Unit
 
-        moving: list[Unit] = [inst]
+        moving: list[Unit] = [*insts]
         for u in moving:
-            moving += [v for v in self.units if getattr(v, "host", None) is u]
-        touched = moving + ([inst.host] if isinstance(inst.host, Unit) else [])
+            moving += [v for v in self.units
+                       if getattr(v, "host", None) is u and v not in moving]
+        touched = moving + [u.host for u in insts if isinstance(u.host, Unit)]
         lines = [port.stream for u in touched for port in u.ports.values()
                  if port.stream is not None]
         for u in moving:
@@ -3763,6 +3815,11 @@ class Flowsheet:
                     break
                 if not self._route_only(router, lines):
                     return False
+                # A balloon held as drawn keeps its tap where it is.
+                self._spots = {**self._spots, **{
+                    id(u): (spot, _attachment(u)) for u in self.units
+                    if isinstance(u, Instrument) and u not in moving
+                    and (spot := kept_spot(u)) is not None}}
             return True
         except Exception:
             return False

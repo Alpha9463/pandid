@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
+from importlib import import_module
 
 import pytest
 
@@ -18,6 +20,7 @@ from pandid import (
     Pump,
     Reactor,
     Separator,
+    ShellAndTubeExchanger,
     SpectacleBlind,
     Tank,
     Unit,
@@ -25,7 +28,7 @@ from pandid import (
     Vessel,
 )
 from pandid.layout.attach import logical_stream_path
-from pandid.layout.taps import misread_taps
+from pandid.layout.taps import misread_taps, open_face, taps_over_lines
 from pandid.portgeom import motor_box, unit_box
 from pandid.render.svg import tap_lines, tap_route
 from pandid.streams import Stream
@@ -128,18 +131,81 @@ def test_a_flow_loop_taps_the_line_upstream_of_its_valve() -> None:
 
 def test_a_sheet_with_no_misread_tap_is_drawn_once(monkeypatch: pytest.MonkeyPatch) -> None:
     """Try no spot where every tap is clear, and one where the first clears it."""
-    redraw, tried = Flowsheet._redraw_balloon, []
+    redraw, tried = Flowsheet._redraw_balloons, []
 
-    def counted(fs: Flowsheet, router: object, inst: Instrument, whole: bool) -> bool:
-        """Record the balloon drawn again."""
-        tried.append(inst.name)
-        return redraw(fs, router, inst, whole)
+    def counted(fs: Flowsheet, router: object, insts: list[Instrument], whole: bool) -> bool:
+        """Record the balloons drawn again."""
+        tried.extend(inst.name for inst in insts)
+        return redraw(fs, router, insts, whole)
 
-    monkeypatch.setattr(Flowsheet, "_redraw_balloon", counted)
+    monkeypatch.setattr(Flowsheet, "_redraw_balloons", counted)
     _loop(at=0.2)
     assert tried == []
     _loop()
     assert tried == ["FT-1"]
+
+
+def test_a_transmitter_held_while_another_tap_moves_keeps_its_tap() -> None:
+    """Keep TT-1's tap straight and off its own signal as TI-2 straightens the line."""
+    fs = Flowsheet("exchanger")
+    e = fs.add(ShellAndTubeExchanger("E-1"))
+    fs.connect(fs.add(Feed("Feed")).outlet, e.tube_in)
+    out = fs.connect(e.tube_out, fs.add(Product("Product")).inlet)
+    steam = fs.connect(fs.add(Feed("Steam")).outlet, e.shell_in)
+    fs.connect(e.shell_out, fs.add(Product("Cond")).inlet)
+    valve = fs.add(ControlValve("TV-1"), on=steam)
+    tt = fs.add_control_loop("T", 1, measuring=out, acting_on=valve).transmitter
+    fs.add_instrument("TI", 2, sensing=e)
+    fs.route()
+    assert misread_taps(fs) == []
+    assert taps_over_lines(fs)["tap-along-signal"] == 0
+    (route,) = [tap_route(*tap) for tap in tap_lines(fs) if tap[0] is tt]
+    assert len(route) == 2 and route[0][0] == pytest.approx(route[1][0])
+
+
+@pytest.mark.parametrize(
+    "measure",
+    [
+        "pandid.routing.lanes._line_counts",
+        "pandid.layout.control._flaws",
+        "pandid.layout.taps.taps_over_lines",
+        "pandid.layout.taps.tap_marks",
+    ],
+)
+def test_a_move_that_makes_any_count_grow_is_put_back(
+    monkeypatch: pytest.MonkeyPatch, measure: str
+) -> None:
+    """Leave the tap on the valve when moving it adds one of any count."""
+    module, name = measure.rsplit(".", 1)
+    real = getattr(import_module(module), name)
+
+    def grown(fs: Flowsheet, **kwargs: bool) -> Counter[str]:
+        """Count one more where the tap is clear of the valve."""
+        return real(fs, **kwargs) + Counter({"grown": not misread_taps(fs)})
+
+    monkeypatch.setattr(measure, grown)
+    fs, ft = _loop()
+    assert [inst for inst, _ in misread_taps(fs)] == [ft]
+
+
+@pytest.mark.parametrize("cls", [Separator, KnockoutDrum])
+def test_level_balloons_move_to_the_height_they_measure(
+    cls: type[Separator] | type[KnockoutDrum],
+) -> None:
+    """Keep a gauge and low switches off the top, and a high switch off the bottom."""
+    fs = _separated(cls, "")
+    drum = next(u for u in fs.units if u.name == "V-1")
+    balloons = [
+        fs.add_instrument(tag, n, sensing=drum)
+        for n, tag in enumerate(("LT", "LG", "LSLL", "LSHH"), 1)
+    ]
+    fs.route()
+    assert misread_taps(fs) == []
+    _, y0, _, y1 = unit_box(drum, drum.frame)
+    _, gauge, low, high = [
+        (inst.tap[1] - y0) / (y1 - y0) for inst in balloons if inst.tap is not None
+    ]
+    assert gauge >= 0.4 and low >= 0.5 and high <= 0.5
 
 
 def test_a_stated_at_is_kept_where_it_taps_a_valve() -> None:
@@ -205,9 +271,26 @@ def test_a_tap_along_a_line_is_reported_with_a_face_that_clears_it() -> None:
     assert found.code == "tap-along-line"
     assert found.message == (
         "ZT-1's tap line is drawn along stream S1, so it reads as tapping that line. "
-        "Nothing is on HV-1's N face: call .attach(<the HV-1 unit>, face='N') on ZT-1"
+        "HV-1's N face has room: call .attach(<the HV-1 unit>, face='N') on ZT-1"
     )
     zt.attach(valve, face="N")
+    fs.route()
+    assert _taps(fs) == []
+
+
+def test_a_face_that_carries_a_nozzle_is_named_where_the_balloon_has_room() -> None:
+    """Name a face beside a nozzle once every other face is taken."""
+    fs = Flowsheet("exchanger")
+    e = fs.add(HeatExchanger("E-1"))
+    for port in (e.tube_in, e.shell_in):
+        fs.connect(fs.add(Feed(f"F {port.name}")).outlet, port)
+    for port in (e.tube_out, e.shell_out):
+        fs.connect(port, fs.add(Product(f"P {port.name}")).inlet)
+    ti = fs.add_instrument("TI", 1, sensing=e, face="N")
+    fs.route()
+    face = open_face(ti, e)
+    assert face is not None and face != "N"
+    ti.attach(e, face=face)
     fs.route()
     assert _taps(fs) == []
 
@@ -225,7 +308,7 @@ def test_a_tap_through_its_units_motor_is_reported_with_a_face_that_clears_it(
         (
             "tap-through-motor",
             "PI-1's tap line is drawn through TK-1's motor, so it reads as tapping the "
-            "motor. Nothing is on TK-1's S face: call .attach(<the TK-1 unit>, face='S') "
+            "motor. TK-1's S face has room: call .attach(<the TK-1 unit>, face='S') "
             "on PI-1",
         )
     ]

@@ -367,7 +367,8 @@ These are removed in 0.4.0.
   the face beside that nozzle, so its tap line no longer runs along the pipe.
 - `route()` moves a balloon's tap off a pipe, a motor or another unit its tap
   line is drawn on, to a clear spot on its stated face or upstream on its line,
-  so a flow loop no longer taps its own valve. A stated `at=` is kept, and
+  so a flow loop no longer taps its own valve. A gauge or low level switch keeps
+  off the vessel's top, and a high one off its bottom. A stated `at=` is kept, and
   nothing moves where the sheet would draw worse.
 - Notes, legends, the title block and the stream table dock clear of every tag
   and of the `NC` and fail-position letters beside a unit, and a fitted sheet

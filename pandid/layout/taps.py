@@ -8,6 +8,7 @@ taps, and the spots each could tap at instead.
 from __future__ import annotations
 
 import math
+from functools import cache
 from typing import TYPE_CHECKING
 
 from pandid.layout.attach import (
@@ -34,6 +35,9 @@ PROUD = 2.0
 
 #: Spots tried for each tap.
 MAX_SPOTS = 4
+
+#: Balloons on a sheet tried with every balloon and line drawn again.
+MAX_WHOLE = 2
 
 
 def misread_taps(fs: "Flowsheet") -> "list[tuple[Instrument, Stream | Unit]]":
@@ -85,7 +89,7 @@ def misread_taps(fs: "Flowsheet") -> "list[tuple[Instrument, Stream | Unit]]":
     return out
 
 
-def _beside(a: Point, b: Point, c: Point, d: Point) -> bool:
+def _beside(a: Point, b: Point, c: Point, d: Point, apart: float = TAP_APART) -> bool:
     """Return whether two square runs overlap side by side.
 
     Parameters
@@ -94,23 +98,25 @@ def _beside(a: Point, b: Point, c: Point, d: Point) -> bool:
         Ends of the first run.
     c, d : Point
         Ends of the second run.
+    apart : float, default=TAP_APART
+        Gap they are closer than.
 
     Returns
     -------
     bool
-        True if they are parallel, less than :data:`TAP_APART` apart,
-        and overlap by more than 1.
+        True if they are parallel, less than ``apart`` apart, and
+        overlap by more than 1.
     """
     for k in (0, 1):
         if (max(abs(a[1 - k] - b[1 - k]), abs(c[1 - k] - d[1 - k])) < 1
-                and abs(a[1 - k] - c[1 - k]) < TAP_APART):
+                and abs(a[1 - k] - c[1 - k]) < apart):
             return (min(max(a[k], b[k]), max(c[k], d[k]))
                     - max(min(a[k], b[k]), min(c[k], d[k])) > 1)
     return False
 
 
 def taps_over_lines(fs: "Flowsheet") -> "Counter[str]":
-    """Count the lines and other tap lines that tap lines cross.
+    """Count what tap lines cross, and the signals they run along.
 
     Parameters
     ----------
@@ -120,19 +126,56 @@ def taps_over_lines(fs: "Flowsheet") -> "Counter[str]":
     Returns
     -------
     Counter[str]
-        ``tap-over-line``.
+        ``tap-over-line`` and ``tap-over-tap`` for each line and each
+        other tap line crossed; ``tap-along-signal`` for each run of a
+        tap line drawn on a signal line.
     """
     from collections import Counter
 
     from pandid.layout.attach import stream_path
     from pandid.render.svg import tap_lines, tap_route
+    from pandid.streams import SIGNAL_KINDS
 
-    routes = [tap_route(*tap) for tap in tap_lines(fs)]
-    lines = [stream_path(s) for s in fs.streams if s.route is not None]
-    return Counter({"tap-over-line": sum(
-        _crossed(a, b, c, d) for i, route in enumerate(routes)
-        for path in lines + routes[i + 1:]
-        for a, b in zip(route, route[1:]) for c, d in zip(path, path[1:]))})
+    taps = [list(zip(route, route[1:])) for route in (tap_route(*t) for t in tap_lines(fs))]
+    lines = [(s, list(zip(path, path[1:]))) for s in fs.streams if s.route is not None
+             for path in [stream_path(s)]]
+    return Counter({
+        "tap-over-line": sum(_crossed(*p, *q) for tap in taps for _, line in lines
+                             for p in tap for q in line),
+        "tap-over-tap": sum(_crossed(*p, *q) for i, tap in enumerate(taps)
+                            for other in taps[i + 1:] for p in tap for q in other),
+        "tap-along-signal": sum(_beside(*p, *q, TOUCHING) for tap in taps for s, line in lines
+                                if s.kind in SIGNAL_KINDS for p in tap for q in line)})
+
+
+def kept_spot(inst: "Instrument") -> Spot | None:
+    """Return the spot that keeps a balloon's tap where it was on its line.
+
+    Parameters
+    ----------
+    inst : Instrument
+        Balloon hung from a line drawn again since it was placed.
+
+    Returns
+    -------
+    Spot or None
+        The spot on the line nearest the balloon's tap; ``None`` for a
+        balloon with a stated ``at=`` or not hung from a line.
+    """
+    from pandid.streams import Stream
+
+    if not isinstance(inst.host, Stream) or inst._at_stated or inst.tap is None:
+        return None
+    points, walked, near = logical_stream_path(inst.host), 0.0, (math.inf, 0.0)
+    for a, b in zip(points, points[1:]):
+        length = math.dist(a, b)
+        # How far along this run the tap is level with.
+        t = sum((q - p) * (r - p) for p, q, r in zip(a, b, inst.tap)) / (length or 1.0)
+        t = min(max(t, 0.0), length)
+        foot = tuple(p + (q - p) * t / (length or 1.0) for p, q in zip(a, b))
+        near = min(near, (math.dist(foot, inst.tap), walked + t))
+        walked += length
+    return (None, near[1] / walked) if walked else None
 
 
 def tap_marks(fs: "Flowsheet") -> "Counter[str]":
@@ -215,7 +258,10 @@ def tap_spots(inst: "Instrument") -> list[Spot]:
         On a line with no stated ``at=``, spots clear of what is along
         it. On a unit, spots on the stated face, or on any face where
         none is stated, clear of its nozzles and motor, each face's best
-        before any face's second. The first :data:`MAX_SPOTS`, less those
+        before any face's second. A level tag takes the side faces
+        first, below their middle unless it is a high one; a low one
+        takes no spot above, nor a high one any below. The first
+        :data:`MAX_SPOTS`, less those
         on a unit within :data:`TAP_APART` of one before. Empty for a
         balloon with ``taps=`` or hung from a balloon.
     """
@@ -230,8 +276,19 @@ def tap_spots(inst: "Instrument") -> list[Spot]:
         return []
     faces = [inst.face or "E"] if inst._face_stated else sorted(
         "ENSW", key=lambda face: face != (free_face(inst) or "E"))
-    ranked = [(rank, spot) for face in faces
-              for rank, spot in enumerate(_face_spots(inst, host, face))]
+    ranked: list[tuple[tuple, Spot]] = [
+        ((rank,), spot) for face in faces
+        for rank, spot in enumerate(_face_spots(inst, host, face))]
+    if inst.type[:1].upper() == "L":
+        # Fractions along a side face run down the sheet.
+        low, high = ("L" in inst.type[1:].upper(), "H" in inst.type[1:].upper())
+        up = high and not low
+        ends = {"N": 0.0, "S": 1.0}
+        heights = [(ends.get(spot[0] or "", spot[1]), rank, spot) for rank, spot in ranked]
+        ranked = [((spot[0] == "N" and not up, spot[0] in ends, (at < 0.5) != up, *rank), spot)
+                  for at, rank, spot in heights
+                  if inst._face_stated and spot[0] in ends or low == high
+                  or (at <= 0.5 if up else at >= 0.5)]
     apart: list[tuple[Point, Spot]] = []
     for _, spot in sorted(ranked, key=lambda r: r[0])[:MAX_SPOTS]:
         point = spot_point(host, spot)
@@ -314,6 +371,7 @@ def _face_spots(inst: "Instrument", host: "Unit", face: str) -> list[Spot]:
     middle, room = (lo + hi) / 2, resolve_size(inst)[k] / 2 + RESOLVED_CLEARANCE
     inward = 1 if face in ("W", "N") else -1
 
+    @cache
     def depth(level: float) -> float:
         """Return how far in from the face the unit is drawn at a level.
 
@@ -344,8 +402,8 @@ def _face_spots(inst: "Instrument", host: "Unit", face: str) -> list[Spot]:
     return list(dict.fromkeys((face, (level - lo) / (hi - lo)) for *_, level in sorted(ranked)))
 
 
-def empty_face(inst: "Instrument", host: "Unit") -> str | None:
-    """Return another face of a unit to hang a balloon from.
+def open_face(inst: "Instrument", host: "Unit") -> str | None:
+    """Return another face of a unit with room for a balloon as drawn.
 
     Parameters
     ----------
@@ -357,11 +415,54 @@ def empty_face(inst: "Instrument", host: "Unit") -> str | None:
     Returns
     -------
     str or None
-        The first face but the balloon's own that no nozzle in use,
-        motor or other balloon's tap is on; ``None`` if there is none.
+        The first face but the balloon's own, those carrying no nozzle,
+        motor or tap first, with a spot whose balloon and tap line are
+        clear of every other unit and line; ``None`` if there is none.
     """
-    return next((face for face in "ENSW" if face != inst.face and not _taken(inst, host, face)
-                 and _face_spots(inst, host, face)), None)
+    from pandid.layout.attach import stream_path
+    from pandid.layout.conflicts import boxes_overlap, polyline_crosses_box
+    from pandid.portgeom import resolve_size, unit_box
+
+    fs = inst.flowsheet
+    if fs is None:
+        return None
+    size = resolve_size(inst)
+    boxes = [unit_box(u, u.frame) for u in fs.units
+             if u.frame is not None and u is not inst and u is not host]
+    lines = [stream_path(s) for s in fs.streams
+             if s.route is not None and inst not in (s.source.owner, s.dest.owner)]
+
+    def clear(spot: Spot) -> bool:
+        """Return whether a balloon tapping a spot straight out has room.
+
+        Parameters
+        ----------
+        spot : Spot
+            Spot on one of the host's faces.
+
+        Returns
+        -------
+        bool
+            Whether nothing is drawn between the spot and the balloon's
+            far side.
+        """
+        point = spot_point(host, spot)
+        if point is None:
+            return False
+        k = 0 if spot[0] in ("W", "E") else 1
+        sign = -1 if spot[0] in ("W", "N") else 1
+        ends = sorted((point[k] + sign, point[k] + sign * (inst.offset + size[k] / 2)))
+        half = size[1 - k] / 2
+        lo, hi = [0.0, 0.0], [0.0, 0.0]
+        lo[k], hi[k] = ends
+        lo[1 - k], hi[1 - k] = point[1 - k] - half, point[1 - k] + half
+        seat = (lo[0], lo[1], hi[0], hi[1])
+        return not (any(boxes_overlap(seat, box) for box in boxes)
+                    or any(polyline_crosses_box(line, seat) for line in lines))
+
+    faces = sorted((f for f in "ENSW" if f != inst.face),
+                   key=lambda face: bool(_taken(inst, host, face)))
+    return next((face for face in faces if any(map(clear, _face_spots(inst, host, face)))), None)
 
 
 def _line_spots(inst: "Instrument", host: "Stream") -> list[Spot]:
