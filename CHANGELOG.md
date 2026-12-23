@@ -193,6 +193,8 @@ These are removed in 0.4.0.
 
 ### Fixed
 
+- `valve.actuator = "piston"` and `tee.branch = "inlet"` after construction are
+  refused, saying what to build instead, where they were ignored.
 - A `sis`, `logic` or `interlock` balloon draws its letters over its number,
   `PSLL` over `508`, where it drew the number alone, and grows where the tag
   needs the room. `fs.add_instrument("508", variant="interlock")` still draws

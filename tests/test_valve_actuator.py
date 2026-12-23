@@ -384,3 +384,22 @@ def test_a_body_the_class_cannot_draw_names_the_call_with_its_actuator():
     assert "Valve('FV-1', variant='three_way', actuator='diaphragm', fail='closed')" in str(
         caught.value
     )
+
+
+@pytest.mark.parametrize("actuator", ["piston", "", None])
+def test_an_actuator_assigned_after_construction_is_refused(actuator):
+    """Check that assigning an actuator is refused and leaves the valve and its port alone."""
+    valve = U.Valve("XV-1", actuator="diaphragm")
+    port, before = valve.actuator, dict(vars(valve))
+    with pytest.raises(AttributeError, match=f"Build a new Valve with actuator={actuator!r}"):
+        setattr(valve, "actuator", actuator)
+    assert vars(valve) == before
+    assert valve.actuator is port is valve.ports["actuator"]
+    assert valve.actuator_type == "diaphragm"
+
+
+def test_a_device_with_its_own_actuator_names_the_class_that_takes_another():
+    """Check that a control valve's refusal gives a call that builds."""
+    with pytest.raises(AttributeError, match="Build a new Valve with actuator='piston'"):
+        setattr(devices.ControlValve("CV-1"), "actuator", "piston")
+    assert U.Valve("CV-1", actuator="piston").actuator_type == "piston"

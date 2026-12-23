@@ -357,6 +357,15 @@ def test_the_branch_direction_cannot_be_assigned():
     assert tee.branch_direction == tee.ports["branch"].direction == "outlet"
 
 
+def test_the_branch_option_cannot_be_assigned():
+    """Check that assigning ``branch`` is refused and keeps the branch nozzle."""
+    tee = units.Tee("T-1")
+    port = tee.branch
+    with pytest.raises(AttributeError, match="Build a new Tee with branch='inlet'"):
+        setattr(tee, "branch", "inlet")
+    assert tee.branch is port and tee.branch_direction == "outlet"
+
+
 def test_the_branch_direction_is_derived_and_so_cannot_shadow_the_nozzle():
     """Check that ``branch_direction`` and the spec read the branch nozzle's direction."""
     fs = Flowsheet("s")
