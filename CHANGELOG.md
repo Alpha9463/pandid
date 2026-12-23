@@ -201,6 +201,12 @@ These are removed in 0.4.0.
 - Pinning a unit's `y` where it is already drawn, in a fresh script, leaves every
   other unit where it was. Pinning it elsewhere moves the others only as far as
   they need, and keeps them on the sheet while there is room.
+- A foot valve on a line that falls from a tank to a pump on its right stands on a
+  rise of its own ahead of the pump, where the lines into and out of it were drawn
+  on top of each other. One feeding a pump with its suction underneath no longer
+  overlaps the pump.
+- `validate()` reports two runs drawn exactly on top of each other as
+  `lines-crowded`, naming the nozzles each line joins.
 - A loop with a `draw_as_recycle` line is always cut at that line, whatever order
   the sheet's units and lines are added in, so its units are laid out from the
   line's destination round to its source.
