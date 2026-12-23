@@ -705,7 +705,7 @@ def _main_width(assembly: StationAssembly) -> float:
     return sum(resolve_size(unit)[0] for unit in main) + assembly.gap * (len(main) - 1)
 
 
-def _length(element: Element, leg: Leg, upright: bool = False) -> float:
+def _length(element: Element, leg: Leg, upright: bool = False, hung: bool = False) -> float:
     """Return the room an element takes along a leg.
 
     Parameters
@@ -716,11 +716,15 @@ def _length(element: Element, leg: Leg, upright: bool = False) -> float:
         Leg it sits on.
     upright : bool, default=False
         Whether a station may stand on an upright leg.
+    hung : bool, default=False
+        Measure a device that cannot lie in line as it is drawn on the
+        leg.
 
     Returns
     -------
     float
-        Length, or infinity if the element cannot lie in line with it.
+        Length, or infinity if the element cannot lie in line with it,
+        inlet upstream.
     """
     from pandid.stations import StationAssembly
 
@@ -729,7 +733,10 @@ def _length(element: Element, leg: Leg, upright: bool = False) -> float:
     frame = _device_frame(element, (0.0, 0.0), leg)
     level = _level(leg)
     (ax, ay), (bx, by) = (port_point(element, frame, name) for name in ("inlet", "outlet"))
-    if abs((ay - by) if level else (ax - bx)) > 1.0:
+    (start, end), axis = leg, 0 if level else 1
+    if not hung and (
+            abs((ay - by) if level else (ax - bx)) > 1.0
+            or ((bx, by)[axis] - (ax, ay)[axis]) * (end[axis] - start[axis]) < 0):
         return float("inf")
     return frame.w if level else frame.h
 
@@ -1170,7 +1177,8 @@ def _assign(run: MountedRun, legs: list[Leg], wanted: list[float],
     Single legs that hold the whole chain come first, level before
     upright, then nearest the wanted middle. The last way deals each
     element onto the first leg with room from the previous element's
-    on, else the roomiest it pipes along, else the longest leg.
+    on, else the roomiest it pipes along, else the longest level leg,
+    else the longest leg.
 
     Parameters
     ----------
@@ -1219,7 +1227,8 @@ def _assign(run: MountedRun, legs: list[Leg], wanted: list[float],
                        if used[index] + row[index] <= room[index]), None)
         if choice is None:
             usable = [index for index in range(cursor, len(legs)) if row[index] != float("inf")]
-            choice = max(usable or [max(range(len(legs)), key=lambda i: path_length(legs[i]))],
+            choice = max(usable or [max(range(len(legs)),
+                                        key=lambda i: (_level(legs[i]), path_length(legs[i])))],
                          key=lambda index: room[index] - used[index])
         if row[choice] != float("inf"):
             used[choice] += row[choice]
@@ -1445,7 +1454,8 @@ def _set_run(run: MountedRun, points: list[Point], obstacles: list[Unit],
             leg, size, level = legs[index], path_length(legs[index]), _level(legs[index])
             head, tail = _margins(index, len(legs))
             group = [i for i, a in enumerate(assigned) if a == index]
-            lengths = [min(_length(run.elements[i], leg, upright), size) for i in group]
+            lengths = [min(_length(run.elements[i], leg, upright, len(group) > 1), size)
+                       for i in group]
             if strict and sum(lengths) + ALONG * (len(group) - 1) + head + tail > size:
                 return None
             centres = _centres([want[i] - starts[index] for i in group], lengths, size, head, tail)

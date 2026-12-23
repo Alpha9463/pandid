@@ -198,6 +198,10 @@ These are removed in 0.4.0.
 
 ### Fixed
 
+- A foot valve on a line that falls from a tank stands on a rise of its own ahead
+  of the pump, where the lines into and out of it were drawn on top of each other.
+- `validate()` reports two runs drawn exactly on top of each other as
+  `lines-crowded`, naming the nozzles each line joins.
 - A loop with a `draw_as_recycle` line is always cut at that line, whatever order
   the sheet's units and lines are added in, so its units are laid out from the
   line's destination round to its source.

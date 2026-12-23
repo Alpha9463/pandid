@@ -10,6 +10,7 @@ import pytest
 from pandid import Flowsheet, devices, spec, units as U
 from pandid.render.drawio import DrawioRenderer
 from pandid.render.symbols import default_registry
+from pandid.route_geometry import stream_polyline
 
 # Every form sits on a 24.5 x 15 body whose top-left corner is at (3.75, 3.75),
 # under the check dot centred on that corner; the seat is at (16, 11.25).
@@ -197,3 +198,23 @@ def test_a_foot_valve_piped_from_a_tank_to_a_pump_stays_upright():
         line for line in DrawioRenderer().render(fs).splitlines() if 'value="NRV-1"' in line
     )
     assert "direction=" not in cell
+
+
+@pytest.mark.parametrize("gate", [False, True])
+def test_a_foot_valve_under_a_tank_stands_on_a_rise_of_its_pipe(gate):
+    """Draw tank, foot valve and pump in series, with no run over another."""
+    fs = Flowsheet("sump")
+    tank = fs.add(U.Tank("TK-1", variant="open_top"))
+    foot = fs.add(devices.CheckValve("FV-1", variant="foot"))
+    pump = fs.add(U.Pump("P-1"))
+    fs.connect(fs.add(U.Feed("Rain")).outlet, tank.inlet)
+    down = fs.connect(tank.outlet, foot.inlet)
+    up = fs.connect(foot.outlet, pump.suction)
+    fs.connect(pump.discharge, fs.add(U.Product("Out")).inlet)
+    if gate:
+        fs.add(U.Valve("HV-1", variant="gate"), on=up)
+    fs.route()
+    assert {i.code for i in fs.validate()} <= {"stream-table-missing"}
+    assert tank.frame is not None and foot.frame is not None and pump.frame is not None
+    assert tank.frame.cx < foot.frame.x and foot.frame.x_max < pump.frame.x
+    assert stream_polyline(down)[-2][1] > foot.frame.y_max
