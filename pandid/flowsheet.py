@@ -898,6 +898,9 @@ class Flowsheet:
         # such a balloon to its nearer clear side.
         self._pin_balloons = False
         self._step_near = False
+        # Height of each unit's centre as route() drew the sheet without
+        # its y pins, until the sheet is edited.
+        self._unpinned: dict[Unit, float] = {}
         self.unplaced_instruments: list = []
         # Whether cached frames and routes are stale.
         self._layout_stale = False
@@ -2729,6 +2732,8 @@ class Flowsheet:
             for st in self.streams:
                 if st.route is not None and not st.route.manual:
                     st.route = None
+        if self._layout_stale and not self._in_route:
+            self._unpinned = {}
         self._mounted_layout = self._exit_tight = self._stack_spans = self._rows_out = False
         self._tees_away = False
         self._fannable = self._far_branches = self._flags_off = False
@@ -2782,6 +2787,12 @@ class Flowsheet:
         otherwise it draws the sheet again and keeps the new drawing only
         if no finding, clash, crossing, fallback route or tap off its line
         grows and one falls.
+
+        Where some but not all equipment is pinned by ``y``, an edited sheet
+        is first drawn without those pins. That drawing is kept if it
+        meets them, moved by up to a pixel to do so; otherwise the layout
+        starts from it and moves the pinned units, and others only as far
+        as they need.
 
         Attached instruments are placed and the sheet re-routed until
         neither moves, up to
@@ -2939,6 +2950,8 @@ class Flowsheet:
         from pandid.routing import DefaultRouter
         from pandid.routing.lanes import _score
 
+        if self._drawn_unpinned(router):
+            return
         if (not self._route_full(router) or self._in_route or self._laying_out
                 or self.route_converged or not self._auto_laid
                 or self.loops
@@ -2954,6 +2967,74 @@ class Flowsheet:
         if not kept:
             self._put_drawing(drawn[0])
             self._put_record(drawn[1])
+
+    def _drawn_unpinned(self, router=None) -> bool:
+        """Draw an edited sheet as route() does without its equipment's
+        ``y`` pins, and keep that if it meets them.
+
+        A drawing within a pixel of the first pin is moved onto it, unless
+        a line is drawn by hand. Where the drawing is not kept, the sheet
+        is put back and ``_unpinned`` holds the drawing's heights. Nothing
+        is drawn where all equipment is pinned by ``y`` or none is, or
+        with a router or layout engine other than the default.
+
+        Parameters
+        ----------
+        router : object or None, optional
+            Router with ``route(fs)``; ``None`` uses the default.
+
+        Returns
+        -------
+        bool
+            Whether the drawing is kept.
+        """
+        from pandid.layout import ConstraintLayoutEngine
+        from pandid.layout.compact import close_bands
+        from pandid.layout.stages import is_control
+        from pandid.portgeom import port_point
+        from pandid.routing import DefaultRouter
+
+        if (self._in_route or self._laying_out
+                or not (self._layout_stale or any(u.frame is None for u in self.units))):
+            return False
+        self._unpinned = {}
+        if (not (router is None or type(router) is DefaultRouter)
+                or not (self._engine is None or type(self._engine) is ConstraintLayoutEngine)):
+            return False
+        units = [u for u in self.units if not is_control(u)]
+        pins = [(u, u._pin, u._pin_ports) for u in units
+                if u._pin is not None and u._pin.y is not None]
+        if not pins or len(pins) == len(units):
+            return False
+        for u, pin, ports in pins:
+            u.__dict__.update(_pin=replace(pin, y=None),
+                              _pin_ports={k: v for k, v in ports.items() if k != "y"})
+        before = self._drawing(), self._record()
+        try:
+            self.route(router)
+            unit, pin, ports = pins[0]
+            assert pin.y is not None and unit.frame is not None
+            off = pin.y - (port_point(unit, unit.frame, ports["y"])[1] if "y" in ports
+                           else unit.frame.y)
+            if 0.0 < abs(off) <= 1.0 and not any(
+                    s.route is not None and s.route.manual for s in self.streams):
+                # Move the whole drawing down by off.
+                low = min(u.frame.y for u in self.units if u.frame is not None)
+                close_bands(self, ([], [(low - 1.0, low, -off, True)]))
+            centres = {u: u.frame.cy for u in units if u.frame is not None}
+            kept = all(u._drawn_as(pin, ports, {}) for u, pin, ports in pins)
+        except Exception:
+            centres, kept = {}, False
+        finally:
+            for u, pin, ports in pins:
+                u.__dict__.update(_pin=pin, _pin_ports=ports)
+        if not kept:
+            self._put_drawing(before[0])
+            self._put_record(before[1])
+        elif self._given_then is not None:
+            self._given_then = self._given()
+        self._unpinned = centres
+        return kept
 
     def _route_full(self, router=None) -> bool:
         """Route every stream as route() does, before its relayout trial.

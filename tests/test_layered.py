@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 
 import pytest
 
@@ -552,3 +553,131 @@ def test_side_draw_peers_follow_their_nozzle_heights(reverse: bool) -> None:
 
     assert upper.frame is not None and lower.frame is not None
     assert upper.frame.y < lower.frame.y
+
+
+def _column_sheet() -> Flowsheet:
+    """Build a small unpinned column with its condenser, drum and reflux."""
+    fs = Flowsheet("Small column")
+    feed = fs.add(Feed("Feed"))
+    pump = fs.add(U.Pump("P-1"))
+    column = fs.add(U.DistillationColumn("C-1"))
+    condenser = fs.add(D.Condenser("E-1"))
+    drum = fs.add(U.Vessel("D-1", variant="horizontal"))
+    split = fs.add(U.Splitter("SP"))
+    top = fs.add(Product("Top"))
+    bottoms = fs.add(Product("Bottoms"))
+    fs.connect(feed.outlet, pump.suction)
+    fs.connect(pump.discharge, column.feed)
+    fs.connect(column.overhead, condenser.tube_in)
+    fs.connect(condenser.tube_out, drum.inlet)
+    fs.connect(drum.outlet, split.inlet)
+    fs.connect(split.outlets[0], column.reflux_in, draw_as_recycle=True)
+    fs.connect(split.outlets[1], top.inlet)
+    fs.connect(column.bottoms, bottoms.inlet)
+    return fs
+
+
+def _drawn(build: Callable[[], Flowsheet], pins: dict[str, float]) -> dict[str, Frame]:
+    """Draw a fresh sheet with each named unit's corner pinned at a height."""
+    fs = build()
+    for unit in fs.units:
+        if unit.name in pins:
+            unit.pin(port=None, y=pins[unit.name])
+    fs.route()
+    frames = {unit.name: unit.frame for unit in fs.units if unit.frame is not None}
+    assert len(frames) == len(fs.units)
+    return frames
+
+
+def _moved(before: dict[str, Frame], after: dict[str, Frame], by: float = 1e-6) -> set[str]:
+    """Name each unit drawn in two places."""
+    return {
+        name
+        for name, frame in before.items()
+        if abs(frame.x - after[name].x) > by or abs(frame.y - after[name].y) > by
+    }
+
+
+def test_a_y_pin_where_a_unit_is_drawn_moves_nothing() -> None:
+    before = _drawn(_column_sheet, {})
+    for name, frame in before.items():
+        assert not _moved(before, _drawn(_column_sheet, {name: frame.y})), name
+
+
+def test_a_y_pin_rounded_to_the_pixel_moves_nothing_further() -> None:
+    before = _drawn(_column_sheet, {})
+    after = _drawn(_column_sheet, {"C-1": before["C-1"].y + 0.4})
+    assert after["C-1"].y == pytest.approx(before["C-1"].y + 0.4)
+    assert not _moved(before, after, by=0.5)
+
+
+def test_a_port_y_pin_where_the_port_is_drawn_moves_nothing() -> None:
+    drawn = _column_sheet()
+    drawn.route()
+    column = next(u for u in drawn.units if u.name == "C-1")
+    assert column.frame is not None
+    fs = _column_sheet()
+    pinned = next(u for u in fs.units if u.name == "C-1")
+    pinned.pin(port="feed", y=port_point(column, column.frame, "feed")[1])
+    fs.route()
+    assert _fingerprint(fs) == _fingerprint(drawn)
+
+
+@pytest.mark.parametrize("by", [-60.0, 100.0])
+def test_a_y_pin_elsewhere_moves_only_the_units_level_with_it(by: float) -> None:
+    before = _drawn(_column_sheet, {})
+    after = _drawn(_column_sheet, {"P-1": before["P-1"].y + by})
+    assert after["P-1"].y == before["P-1"].y + by
+    # The feed and the column stay level with the pump; the rest stay put.
+    assert _moved(before, after) == {"Feed", "P-1", "C-1"}
+    assert after["Feed"].y - before["Feed"].y == pytest.approx(by)
+    assert min(frame.y for frame in after.values()) >= 0.0
+
+
+def test_a_second_y_pin_where_a_unit_is_drawn_moves_nothing() -> None:
+    pins = {"P-1": _drawn(_column_sheet, {})["P-1"].y + 100.0}
+    before = _drawn(_column_sheet, pins)
+    for name in ("D-1", "Bottoms"):
+        assert not _moved(before, _drawn(_column_sheet, {**pins, name: before[name].y})), name
+
+
+def _pump_bank() -> Flowsheet:
+    """Build a tank feeding two pumps into a common header."""
+    fs = Flowsheet("Pump bank")
+    tank, split = fs.add(U.Tank("TK-1")), fs.add(U.Splitter("SP"))
+    header, product = fs.add(U.Mixer("MX")), fs.add(Product("Product"))
+    fs.connect(tank.outlet, split.inlet)
+    for i in range(2):
+        pump = fs.add(U.Pump(f"P-{i + 1}"))
+        fs.connect(split.outlets[i], pump.suction)
+        fs.connect(pump.discharge, header.inlets[i])
+    fs.connect(header.outlet, product.inlet)
+    return fs
+
+
+def test_a_unit_pinned_to_the_sheets_top_passes_the_one_above_it() -> None:
+    before = _drawn(_pump_bank, {})
+    assert before["P-1"].y < before["P-2"].y
+    after = _drawn(_pump_bank, {"P-2": 10.0})
+    assert after["P-2"].y == 10.0
+    assert after["P-1"].y >= after["P-2"].y + after["P-2"].h
+    assert min(frame.y for frame in after.values()) >= 0.0
+
+
+def test_a_y_pin_where_a_unit_is_drawn_keeps_a_folded_sheet_folded() -> None:
+    def train() -> Flowsheet:
+        """Build a train of vessels too wide for one band."""
+        fs = Flowsheet("Train")
+        source = fs.add(Feed("Feed")).outlet
+        for i in range(20):
+            vessel = fs.add(U.Vessel(f"V-{i}"))
+            fs.connect(source, vessel.inlet)
+            source = vessel.outlet
+        fs.connect(source, fs.add(Product("Product")).inlet)
+        return fs
+
+    before = _drawn(train, {})
+    assert before["V-19"].x < before["V-9"].x
+    assert not _moved(before, _drawn(train, {"V-3": before["V-3"].y}))
+    after = _drawn(train, {"V-3": before["V-3"].y + 40.0})
+    assert {n for n in _moved(before, after) if before[n].y > before["V-3"].y + 200.0} == set()

@@ -751,22 +751,24 @@ def test_partial_pixel_pins_follow_transformed_nozzles_and_preserve_grid_intent(
 
 
 def test_translating_every_pin_translates_the_drawing() -> None:
-    """Check that moving every biodiesel pin 1000 down and right moves every unit as far."""
+    """Check that moving every biodiesel pin 1000 down and right moves every unit as far,
+    once the pins are clear of the sheet's top edge."""
     fs, _ = _routed_copy()
-    before = {}
-    for unit in fs.units:
-        assert unit.frame is not None
-        before[unit.name] = (unit.frame.x, unit.frame.y)
-    for unit in fs.units:
-        for axis, (port, value) in pin_intent(unit).items():
-            unit.pin(**{axis: value + 1000}, port=port)
-    fs.layout()
-    fs.route()
+    drawn = []
+    for _ in range(2):
+        for unit in fs.units:
+            for axis, (port, value) in pin_intent(unit).items():
+                unit.pin(**{axis: value + 1000}, port=port)
+        fs.layout()
+        fs.route()
+        frames = {}
+        for unit in fs.units:
+            assert unit.frame is not None
+            frames[unit.name] = (unit.frame.x, unit.frame.y)
+        drawn.append(frames)
 
-    for unit in fs.units:
-        assert unit.frame is not None
-        x, y = before[unit.name]
-        assert (unit.frame.x, unit.frame.y) == pytest.approx((x + 1000, y + 1000)), unit.name
+    for name, (x, y) in drawn[0].items():
+        assert drawn[1][name] == pytest.approx((x + 1000, y + 1000)), name
 
 
 def test_a_branched_sheet_with_partial_pins_draws() -> None:

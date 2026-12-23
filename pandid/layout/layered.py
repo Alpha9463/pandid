@@ -289,6 +289,12 @@ def place_equipment(fs: Flowsheet, units: list[Unit], links: list[Link],
     left where it is. With ``fs._upright_stations`` set, neighbours in a
     column keep the upright pipe a link between them needs.
 
+    With ``y`` pins, heights start from the drawing without them, at the
+    centres in ``fs._unpinned``, or from the layout without them where
+    that is empty, and :func:`_heights` moves only what the pins move.
+    With at least two pins, on a third of the stacks or more and none
+    where its unit is drawn, it levels every pipe afresh.
+
     Parameters
     ----------
     fs : Flowsheet
@@ -335,30 +341,43 @@ def place_equipment(fs: Flowsheet, units: list[Unit], links: list[Link],
     rises: dict[frozenset[_Node], float] = {}
     for a, b, link in edges if fs._upright_stations else []:
         rises[frozenset((a, b))] = max(rises.get(frozenset((a, b)), 0.0), link.rise)
-    _straighten(layers, segs, {}, rises)
-    held = _row_order(layers)
-    fs._rows_out = bool(held)
-    if held and fs._order_rows:
-        _straighten(layers, segs, held, rises)
-    spanned = _keep_out(layers, pkg)
-    framed = {n: n.y for k, layer in layers.items() for n in layer if k in spanned}
-    if framed:
-        # Level the other layers' pipes to the packages and the nodes moved.
-        _straighten(layers, segs, {**framed, **{n: n.y for n in held if fs._order_rows}},
-                    rises)
-    fs._flags_off = _level(layers, segs, {**held, **framed}, fs._level_flags, rises)
+    _heights(fs, layers, segs, pkg, {}, rises, False)
+    ypins = {n: pinned_y(u) - n.dy[u] for n in nodes for u in n.members
+             if u._pin is not None and u._pin.y is not None}
+    if ypins:
+        # Start from the drawing without y pins, then move what they move.
+        moves = {n: fs._unpinned[u] - slot(u).h / 2 - n.dy[u] - n.y for n in nodes
+                 if (u := n.members[0]) in fs._unpinned}
+        lift = next(iter(moves.values()), MARGIN - min(n.y - n.pad.north for n in nodes))
+        for layer in layers.values():
+            for n in layer:
+                n.y += moves.get(n, lift)
+            # Keep each dummy between its neighbours.
+            for above, n in zip(layer, layer[1:]):
+                if not n.members:
+                    n.y = max(n.y, above.y + above.h)
+            for n, below in reversed(list(zip(layer, layer[1:]))):
+                if not n.members:
+                    n.y = min(n.y, below.y)
+        # Pins on a third of the stacks, none where it is drawn, set the
+        # sheet out: level its pipes afresh.
+        off = [abs(y - n.y) for n, y in ypins.items()]
+        hold = not (1 < len(off) >= len(nodes) / 3 and min(off) > 1.0)
+        if max(off) > 1e-6:
+            if hold:
+                _pin_order(layers, pkg, ypins)
+                _rank(layers)
+            _heights(fs, layers, segs, pkg, ypins, rises, hold)
     # Each package's stacks and the width its tag and reference take.
     texts = [([n for n in pkg if pkg[n] == p and n.members], text_width(fs.packages[p]))
              for p in sorted(set(pkg.values()))]
     xs = _columns(layers, segs, fs._lanes, texts)
     plain = _columns(layers, segs, False, texts)
     fs._widened = any(xs[n] != plain[n] for n in xs if n.members)
-    if not any(u._pin is not None and (u._pin.x is not None or u._pin.y is not None)
-               for u in units):
-        _fold(layers, segs, xs, pkg)
-    pinned_y = any(u._pin is not None and u._pin.y is not None for u in units)
-    lift = 0.0 if pinned_y else MARGIN - min(
-        n.y - n.pad.north for layer in layers.values() for n in layer if n.members)
+    if (not ypins or fs._unpinned) and not any(
+            u._pin is not None and u._pin.x is not None for u in units):
+        _fold(layers, segs, xs, pkg, not ypins)
+    lift = 0.0 if ypins else MARGIN - min(n.y - n.pad.north for n in nodes)
     # Shift free units to put the first x-pinned unit on its pin.
     slide = next((pinned_x(u) - xs[node] - node.dx[u] + _shift(u)
                   for layer in layers.values() for node in layer for u in node.members
@@ -379,6 +398,48 @@ def place_equipment(fs: Flowsheet, units: list[Unit], links: list[Link],
         s = slot(unit)
         unit.frame = Frame(x=s.x or 0.0, y=s.y or 0.0, w=s.w, h=s.h, col=s.col, row=s.row,
                            orientation=s.orientation, mirrored=s.mirrored, mirror_y=s.mirror_y)
+
+
+def _heights(fs: Flowsheet, layers: dict[int, list[_Node]], segs: list[_Seg],
+             pkg: dict[_Node, int], pins: dict[_Node, float],
+             rises: dict[frozenset[_Node], float], hold: bool) -> None:
+    """Set every stack's height: level the pipes, then order rows, keep
+    packages clear and level flags.
+
+    ``fs._rows_out`` and ``fs._flags_off`` record what
+    :func:`_row_order` and :func:`_level` find.
+
+    Parameters
+    ----------
+    fs : Flowsheet
+        Sheet being laid out.
+    layers : dict[int, list[_Node]]
+        Stacks and dummies in each layer, in order; set in height where
+        ``pins`` is not empty.
+    segs : list[_Seg]
+        Pipe steps between adjacent layers.
+    pkg : dict[_Node, int]
+        Package index of each node in a package.
+    pins : dict[_Node, float]
+        Top of each stack a ``y`` pin sets.
+    rises : dict[frozenset[_Node], float]
+        Least clear height between two neighbours a pipe joins.
+    hold : bool
+        Move the other stacks only as far as the pinned ones move them.
+    """
+    start = {n: n.y for layer in layers.values() for n in layer} if hold else {}
+    _straighten(layers, segs, {}, rises, pins, start)
+    held = _row_order(layers)
+    fs._rows_out = bool(held)
+    if held and fs._order_rows:
+        _straighten(layers, segs, held, rises, pins, start)
+    spanned = _keep_out(layers, pkg)
+    framed = {n: n.y for k, layer in layers.items() for n in layer if k in spanned}
+    if framed:
+        # Level the other layers' pipes to the packages and the nodes moved.
+        _straighten(layers, segs, {**framed, **{n: n.y for n in held if fs._order_rows}},
+                    rises, pins, start)
+    fs._flags_off = _level(layers, segs, {**held, **framed, **pins}, fs._level_flags, rises)
 
 
 def _rank(layers: dict[int, list[_Node]]) -> None:
@@ -1180,8 +1241,14 @@ def _lanes(segs: list[_Seg]) -> dict[int, int]:
 
 def _straighten(layers: dict[int, list[_Node]], segs: list[_Seg],
                 held: dict[_Node, float],
-                rises: dict[frozenset[_Node], float]) -> None:
+                rises: dict[frozenset[_Node], float],
+                pins: dict[_Node, float], start: dict[_Node, float]) -> None:
     """Set each stack's top to level its pipes, keeping layer order.
+
+    With ``start``, a stack moves only where a level pipe's other end
+    moves, or its neighbours in its layer do. A side-to-side pipe drawn
+    off level by no more than :data:`BAND_GAP` is levelled once its other
+    end moves; any other pipe off level holds the stack.
 
     Parameters
     ----------
@@ -1190,9 +1257,13 @@ def _straighten(layers: dict[int, list[_Node]], segs: list[_Seg],
     segs : list[_Seg]
         Pipe steps between adjacent layers.
     held : dict[_Node, float]
-        Top to keep each of these stacks at, unless a ``y`` pin sets it.
+        Top to keep each of these stacks at, unless ``pins`` sets it.
     rises : dict[frozenset[_Node], float]
         Least clear height between two neighbours a pipe joins.
+    pins : dict[_Node, float]
+        Top of each stack a ``y`` pin sets.
+    start : dict[_Node, float]
+        Top each stack starts at, or empty to level every pipe.
     """
     lead = {"N": LEAD, "S": -LEAD}
     near: dict[_Node, list[tuple[_Node, float, float, float, float, float]]] = {}
@@ -1208,12 +1279,7 @@ def _straighten(layers: dict[int, list[_Node]], segs: list[_Seg],
             near.setdefault(own, []).append((other, _offset(other, theirs)[1], _offset(own, mine)[1],
                                              lead.get(_face(mine) or "", 0.0),
                                              lead.get(_face(theirs) or "", 0.0), w))
-    pinned = dict(held)
-    for layer in layers.values():
-        for n in layer:
-            for u in n.members:
-                if u._pin is not None and u._pin.y is not None:
-                    pinned[n] = pinned_y(u) - n.dy[u]
+    pinned = {**held, **pins}
     # Each stack pulls harder toward a neighbour nearer a pin.
     hops = dict.fromkeys(pinned, 0)
     walk = list(pinned)
@@ -1227,8 +1293,8 @@ def _straighten(layers: dict[int, list[_Node]], segs: list[_Seg],
     for n, entries in near.items():
         entries[:] = [(o, a, b, c, d, w * (1.5 if hops.get(o, far) < hops.get(n, far) else 1))
                       for o, a, b, c, d, w in entries]
-    # Start each layer centred on one axis.
-    for layer in layers.values():
+    # Without a start, centre each layer on one axis.
+    for layer in [] if start else layers.values():
         y = 0.0
         for k, n in enumerate(layer):
             n.y = y
@@ -1249,12 +1315,23 @@ def _straighten(layers: dict[int, list[_Node]], segs: list[_Seg],
             if n in pinned:
                 targets.append([(pinned[n], 1e9)])
                 continue
-            t = [(other.y + theirs - mine + up - down, w)
-                 for other, theirs, mine, up, down, w in near.get(n, [])]
+            t = []
+            for other, theirs, mine, up, down, w in near.get(n, []):
+                off = theirs - mine + up - down
+                gap = abs(start[other] + off - start[n]) if start else 0.0
+                # Whether the pipe holds the stack where it starts.
+                still = gap > 1e-6 and (gap > BAND_GAP or up or down
+                                        or abs(other.y - start[other]) <= 1.0)
+                t.append((start[n] if still else other.y + off, w))
             targets.append(t or [(n.y, 1e-3)])
-        tops = _isotonic(targets, [n.h + _gap(n, b, rises) for n, b in zip(layer, layer[1:])])
+        tops = _isotonic(targets, [_step(n, b, rises, start) for n, b in zip(layer, layer[1:])])
+        above = None
         for n, y in zip(layer, tops):
-            n.y = y
+            if pins and n not in pinned:
+                # Keep the stack on the sheet, and clear of the one above.
+                y = max(y, min(start.get(n, 0.0), n.pad.north),
+                        above.y + _step(above, n, rises, start) if above else -math.inf)
+            n.y, above = y, n
 
     keys = list(layers)
     for sweep in range(SWEEPS):
@@ -1267,8 +1344,7 @@ def _level(layers: dict[int, list[_Node]], segs: list[_Seg], held: dict[_Node, f
     """Find each stack whose side-to-side pipe from a flag is not level.
 
     Only a stack that can move to level the pipe, keeping its gaps in
-    its layer, with no other pipe level, counts; one held or holding a
-    unit pinned by ``y`` does not.
+    its layer, with no other pipe level, counts; one held does not.
 
     Parameters
     ----------
@@ -1309,7 +1385,6 @@ def _level(layers: dict[int, list[_Node]], segs: list[_Seg], held: dict[_Node, f
                                       (s.right, s.rport, s.lport, -drop(s))):
             if (mine is None or _flag(mine) or not _flag(theirs) or own in held
                     or any(_face(p) not in (None, "E", "W") for p in (mine, theirs))
-                    or any(u._pin is not None and u._pin.y is not None for u in own.members)
                     or any(abs(drop(t)) < 1e-6 for t in segs
                            if t is not s and own in (t.left, t.right))):
                 continue
@@ -1330,7 +1405,7 @@ def _level(layers: dict[int, list[_Node]], segs: list[_Seg], held: dict[_Node, f
 
 
 def _fold(layers: dict[int, list[_Node]], segs: list[_Seg], xs: dict[_Node, float],
-          pkg: dict[_Node, int]) -> None:
+          pkg: dict[_Node, int], stack: bool) -> None:
     """Fold a drawing wider than :data:`BAND_WIDTH` into bands.
 
     A band ends at the layer in its second half that the fewest pipe
@@ -1348,6 +1423,9 @@ def _fold(layers: dict[int, list[_Node]], segs: list[_Seg], xs: dict[_Node, floa
         Left edge of each node, updated in place.
     pkg : dict[_Node, int]
         Package index of each node in a package.
+    stack : bool
+        Move each band below the one before; if False, only fold it
+        back to the left.
     """
     keys = sorted(layers)
     left = {k: min(xs[n] - n.pad.west for n in layers[k]) for k in keys}
@@ -1374,7 +1452,7 @@ def _fold(layers: dict[int, list[_Node]], segs: list[_Seg], xs: dict[_Node, floa
         nodes = [n for k in band for n in layers[k]]
         top = min(n.y - n.pad.north for n in nodes)
         dx = left[band[0]] - left[keys[0]]
-        dy = 0.0 if bottom is None else bottom + BAND_GAP - top
+        dy = bottom + BAND_GAP - top if stack and bottom is not None else 0.0
         for n in nodes:
             xs[n] -= dx
             n.y += dy
@@ -1402,6 +1480,62 @@ def _gap(upper: _Node, lower: _Node, rises: dict[frozenset[_Node], float]) -> fl
     flags = all(u.kind in ("feed", "product") for u in (*upper.members, *lower.members))
     gap = LANE if flags else ROW_GAP  # dummies and flags only
     return max(gap, rises.get(frozenset((upper, lower)), 0.0)) + upper.pad.south + lower.pad.north
+
+
+def _pin_order(layers: dict[int, list[_Node]], pkg: dict[_Node, int],
+               pins: dict[_Node, float]) -> None:
+    """Order each layer by height with the ``y`` pins applied.
+
+    A stack that does not fit between the sheet's top edge and a pinned
+    stack below it goes under the pinned one. Each package's nodes stay
+    together.
+
+    Parameters
+    ----------
+    layers : dict[int, list[_Node]]
+        Stacks and dummies in each layer, set in height; sorted in place.
+    pkg : dict[_Node, int]
+        Package index of each node in a package.
+    pins : dict[_Node, float]
+        Top of each stack a ``y`` pin sets.
+    """
+    for layer in layers.values():
+        start = {n: n.y for n in layer}
+        layer.sort(key=lambda n: pins.get(n, n.y) + n.h / 2)
+        for n in [n for n in layer if n in pins]:
+            while (k := layer.index(n)) and layer[k - 1] not in pins:
+                room = sum(_step(a, b, {}, start) for a, b in zip(layer[:k], layer[1:k + 1]))
+                if pins[n] >= layer[0].pad.north + room:
+                    break
+                layer[k - 1], layer[k] = n, layer[k - 1]
+        _group(layer, pkg)
+
+
+def _step(upper: _Node, lower: _Node, rises: dict[frozenset[_Node], float],
+          start: dict[_Node, float]) -> float:
+    """Return the least distance between two neighbours' tops.
+
+    Parameters
+    ----------
+    upper : _Node
+        Upper neighbour.
+    lower : _Node
+        Lower neighbour.
+    rises : dict[frozenset[_Node], float]
+        Least clear height between two neighbours a pipe joins.
+    start : dict[_Node, float]
+        Top each node starts at, or empty.
+
+    Returns
+    -------
+    float
+        Upper node's height and the gap of :func:`_gap`, or the distance
+        they start at where that is less and they do not overlap.
+    """
+    step = upper.h + _gap(upper, lower, rises)
+    if start and (drawn := start[lower] - start[upper]) >= upper.h:
+        return min(step, drawn)
+    return step
 
 
 def _isotonic(targets: list[list[tuple[float, float]]], steps: list[float]) -> list[float]:
