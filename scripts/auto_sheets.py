@@ -458,6 +458,25 @@ def relief_drum() -> P.Flowsheet:
     return fs
 
 
+def foot_valve() -> P.Flowsheet:
+    """Build an open tank with a foot valve ahead of its pump.
+
+    Returns
+    -------
+    pandid.Flowsheet
+        The sheet, not laid out.
+    """
+    fs = P.Flowsheet("Rainwater sump")
+    f, o = _flags(fs, "<Rain", ">Out")
+    tk, p = fs.add(P.Tank("TK-1", variant="open_top")), fs.add(P.CentrifugalPump("P-1"))
+    v = fs.add(P.CheckValve("FV-1", variant="foot"))
+    fs.connect(f, tk.inlet)
+    fs.connect(tk.outlet, v.inlet)
+    fs.connect(v.outlet, p.suction)
+    fs.connect(p.discharge, o)
+    return fs
+
+
 #: Builder of each sheet by name.
 SHEETS = {
     "simple_cooler": simple_cooler,
@@ -475,4 +494,5 @@ SHEETS = {
     "grinding": grinding,
     "two_columns": two_columns,
     "recycle_make_up": recycle_make_up,
+    "foot_valve": foot_valve,
 }
