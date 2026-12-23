@@ -7,8 +7,8 @@ On main, then on the branch::
     python scripts/measure.py --against base.json
 
 ``-o`` also writes each drawing as an SVG to a folder named after the
-file (``base/``). ``--against`` exits 1 if any sheet got worse. Both may
-be given together.
+file (``base/``). ``--against`` exits 1 if any sheet got worse, and 2 if
+the runs cannot be compared. Both may be given together.
 
 Each gallery example is drawn as written and, where it has any, again
 without its pins and ``via()`` points (``/stripped``), beside the sheets
@@ -40,10 +40,15 @@ import gallery  # noqa: E402  (puts this checkout's pandid first on the path)
 from auto_sheets import SHEETS  # noqa: E402
 
 import pandid  # noqa: E402
-from pandid.render.svg import PROVENANCE_CLOSE, PROVENANCE_OPEN  # noqa: E402
+from pandid.render.svg import (  # noqa: E402
+    PROVENANCE_CLOSE,
+    PROVENANCE_OPEN,
+    tap_lines,
+    tap_route,
+)
 from pandid.route_geometry import stream_polyline  # noqa: E402
 from pandid.routing.lanes import _score  # noqa: E402
-from pandid.routing.metrics import path_length, waypoint_segments  # noqa: E402
+from pandid.routing.metrics import crossing_count, path_length, waypoint_segments  # noqa: E402
 
 #: Longest step between two parallel runs counted as a jog.
 JOG = 12.0
@@ -54,8 +59,14 @@ BANKS = [(2, 10), (2, 999), (3, 10), (3, 999)]
 #: Conflicts of a line with its own ends that no ``validate()`` finding names.
 CONFLICTS = ("blocked-exit", "detached-endpoint", "inward-exit", "missing-route")
 
-#: Measures reported without being judged.
-REPORTED = ("excess_bends", "length", "width", "height", "seconds")
+#: Measures judged by :data:`GROWTH`.
+SIZES = ("length", "width", "height")
+
+#: Largest growth of a size that is not worse.
+GROWTH = 1.1
+
+#: Measures reported beside the flaws; only the :data:`SIZES` are judged.
+REPORTED = ("excess_bends", *SIZES, "seconds")
 
 _PROVENANCE = re.compile(f"{re.escape(PROVENANCE_OPEN)}.*?{re.escape(PROVENANCE_CLOSE)}", re.S)
 
@@ -191,9 +202,9 @@ def measure(fs: pandid.Flowsheet, kwargs: dict) -> "tuple[dict, str]":
     tuple[dict, str]
         The measures, and the SVG without its provenance. ``flaws``
         holds the nonzero counts a rise in which is worse: what the
-        engine judges its own drawings by, every ``validate()`` finding
-        by code, taps off their line, jogs, :data:`CONFLICTS` and units
-        with no place on the sheet.
+        engine judges its own drawings by, every ``validate()`` and
+        render finding by code, crossings of a tap line, pieces of line
+        under a tag, taps off their line, jogs and :data:`CONFLICTS`.
     """
     from _quality import measure_final
 
@@ -201,12 +212,16 @@ def measure(fs: pandid.Flowsheet, kwargs: dict) -> "tuple[dict, str]":
     fs.route()
     seconds = time.process_time() - start
     svg = _PROVENANCE.sub("", fs.to_svg(**kwargs, check=False))
+    rendered = Counter(issue.code for issue in fs.warnings)
     judged, taps_off = _score(fs)
-    flaws = judged | Counter(issue.code for issue in fs.validate())
+    flaws = judged | rendered | Counter(issue.code for issue in fs.validate())
+    lines = [stream_polyline(s) for s in fs.streams
+             if s.source.owner.frame and s.dest.owner.frame]
+    taps = [tap_route(*tap) for tap in tap_lines(fs)]
+    flaws["tap-crossings"] = crossing_count(lines + taps) - crossing_count(lines)
+    flaws["tag-on-line"] = fs._judged()["tag-on-line"]
     flaws["tap-off-line"] = len(taps_off)
-    flaws["jogs"] = sum(jogs(stream_polyline(s)) for s in fs.streams
-                        if s.source.owner.frame and s.dest.owner.frame)
-    flaws["unit-unplaced"] = sum(unit.frame is None for unit in fs.units)
+    flaws["jogs"] = sum(map(jogs, lines))
     quality = measure_final(fs)
     flaws.update(c.kind for c in quality.hard_conflicts if c.kind in CONFLICTS)
     frames = [unit.frame for unit in fs.units if unit.frame is not None]
@@ -304,30 +319,35 @@ def compare(old: dict, new: dict) -> "dict[str, dict[str, str]]":
     Returns
     -------
     dict[str, dict[str, str]]
-        What changed on each sheet, under ``worse`` where it raises or
-        any flaw count rose, ``better`` where it stopped raising or
-        counts only fell, ``moved`` where only the drawing differs, and
-        ``added`` or ``missing`` where one run lacks it. An added sheet
-        that raises is worse.
+        What changed on each sheet, under ``worse`` where a flaw count
+        rose, one of :data:`SIZES` grew past :data:`GROWTH`, or the
+        sheet is missing or raises an error it did not raise before;
+        ``better`` where it stopped raising or counts only fell;
+        ``moved`` where only the drawing differs; ``added`` where the
+        first run lacks it; and ``still raises`` where both runs raise
+        the same error.
     """
     found: dict[str, dict[str, str]] = {
-        heading: {} for heading in ("worse", "better", "moved", "added", "missing")}
+        heading: {} for heading in ("worse", "better", "moved", "added", "still raises")}
     for name in sorted(old | new):
         a, b = old.get(name), new.get(name)
         if b is None:
-            found["missing"][name] = "only in the first run"
+            found["worse"][name] = "missing from this run"
         elif "error" in b:
-            found["worse"][name] = f"raises {b['error']}"
+            found["still raises" if a == b else "worse"][name] = f"raises {b['error']}"
         elif a is None:
-            found["added"][name] = "only in this run"
+            found["added"][name] = changes(Counter(), Counter(b["flaws"])) or "no flaws"
         elif "error" in a:
             found["better"][name] = f"no longer raises {a['error']}"
         else:
             before, after = Counter(a["flaws"]), Counter(b["flaws"])
             sized = changes(*(Counter({k: r[k] for k in REPORTED if k != "seconds"})
                               for r in (a, b)))
-            told = "; ".join(filter(None, (changes(before, after), sized)))
-            if after - before:
+            grown = [k for k in SIZES if b[k] > a[k] * GROWTH]
+            told = "; ".join(filter(None, (
+                changes(before, after), sized,
+                grown and f"grew over {GROWTH - 1:.0%}: {', '.join(grown)}")))
+            if after - before or grown:
                 found["worse"][name] = told
             elif before - after:
                 found["better"][name] = told
@@ -359,6 +379,38 @@ def totals(rows: dict, names: "set[str]") -> Counter:
     return total
 
 
+def load(path: pathlib.Path) -> dict:
+    """Read a saved run.
+
+    Parameters
+    ----------
+    path : pathlib.Path
+        File ``-o`` wrote.
+
+    Returns
+    -------
+    dict
+        The run, as :func:`run` returns it.
+
+    Raises
+    ------
+    OSError
+        If the file cannot be read.
+    ValueError
+        If it does not hold a run.
+    """
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        whole = {"commit", "pandid"} <= saved.keys() and all(
+            "error" in row or {"flaws", "drawing", *REPORTED} <= row.keys()
+            for row in saved["sheets"].values())
+    except (AttributeError, KeyError, TypeError):
+        whole = False
+    if not whole:
+        raise ValueError("not a run saved with -o")
+    return saved
+
+
 def main(argv: "list[str] | None" = None) -> int:
     """Run the command line.
 
@@ -371,6 +423,12 @@ def main(argv: "list[str] | None" = None) -> int:
     -------
     int
         1 if a sheet got worse than in the ``--against`` run, else 0.
+
+    Raises
+    ------
+    SystemExit
+        With code 2 if the arguments, the saved run or the imported
+        package cannot be used.
     """
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -380,8 +438,14 @@ def main(argv: "list[str] | None" = None) -> int:
     args = parser.parse_args(argv)
     if not (args.o or args.against):
         parser.error("give -o to save a run, --against to compare with one, or both")
-    gallery._pandid_is_this_checkout()
-    base = json.loads(args.against.read_text(encoding="utf-8")) if args.against else None
+    try:
+        gallery._pandid_is_this_checkout()
+    except SystemExit as error:
+        parser.error(str(error))
+    try:
+        base = load(args.against) if args.against else None
+    except (OSError, ValueError) as error:
+        parser.error(f"cannot compare with {args.against}: {error}")
     folder = args.o.with_suffix("") if args.o else None
     if folder is not None:
         folder.mkdir(parents=True, exist_ok=True)
@@ -404,7 +468,7 @@ def main(argv: "list[str] | None" = None) -> int:
             print(f"\n{heading.upper()} ({len(rows)})")
             for name, told in rows.items():
                 print(f"  {name}: {told}")
-    if not any(found.values()):
+    if not any(rows for heading, rows in found.items() if heading != "still raises"):
         print(f"\nNo change on any of {len(sheets)} sheets.")
     both = {n for n in sheets.keys() & base["sheets"].keys()
             if "error" not in sheets[n] and "error" not in base["sheets"][n]}
