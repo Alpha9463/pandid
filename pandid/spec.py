@@ -2082,11 +2082,11 @@ def _read_annotation(fs: Flowsheet, entry: Any, where: str) -> Annotation | Tabl
 
 # Version of the route_state layout writes; it changes whenever what
 # route_state holds changes shape.
-_ROUTE_STATE_ENGINE = 1
+_ROUTE_STATE_ENGINE = 2
 _LAYOUT_KEYS = {"checksum", "units", "lines", "engine", "route_state"}
 _DRAWN_UNIT_KEYS = {
     "x", "y", "size", "orientation", "mirrored", "label_pos", "port_faces", "tap",
-    "stock_face", "nozzle_pitch",
+    "stock_face", "nozzle_pitch", "tap_spot",
 }
 _ROUTE_STATE_KEYS = {
     "units", "fallback", "redraw", "restated", "switches", "settled", "unpriced_crossings",
@@ -2095,7 +2095,7 @@ _ROUTE_STATE_KEYS = {
 _DRAWN_LINE_KEYS = {"points", "fallback"}
 _HELD_KEYS = {"main", "unhung"}
 _GEOMETRY_KEYS = {"units", "lines", "manual", "settled", "unpriced_crossings"}
-_STATE_KEYS = {"geometry", "unhung", "switches", "stock", "beside"}
+_STATE_KEYS = {"geometry", "unhung", "switches", "stock", "beside", "tap_spots"}
 _DRAWING_KEYS = {"state", "switches", "unplaced"}
 # A drawing's own switches, in _drawing() order; the shown drawing's,
 # which the sheet holds; and each switch's default.
@@ -2348,6 +2348,44 @@ def _read_beside(fs: Flowsheet, entry: Any, where: str) -> dict:
     return beside
 
 
+def _read_spots(fs: Flowsheet, entry: Any, where: str) -> dict:
+    """Read the spots ``route()`` moved balloons' taps to.
+
+    Parameters
+    ----------
+    fs : Flowsheet
+        Sheet read from the rest of the spec.
+    entry : Any
+        Mapping of balloon to ``[face, at]``, the face None on a line.
+    where : str
+        Entry path for error messages.
+
+    Returns
+    -------
+    dict
+        What ``Flowsheet._spots`` holds.
+
+    Raises
+    ------
+    SpecError
+        If the entry is malformed.
+    """
+    from pandid.layout.attach import _attachment
+
+    spots = {}
+    for name, value in _mapping(entry, where).items():
+        at = f"{where}.{name}"
+        unit, spot = _find_unit(fs, name, at), _sequence(value, at)
+        if not isinstance(unit, Instrument):
+            raise SpecError(f"{at}: {name!r} is not a balloon")
+        faces = (None,) if isinstance(unit.host, Stream) else ("N", "S", "E", "W")
+        if len(spot) != 2 or spot[0] not in faces:
+            raise SpecError(f"{at} must be a pair, one of {list(faces)} and a fraction, "
+                            f"got {value!r}")
+        spots[id(unit)] = ((spot[0], _number(spot[1], at)), _attachment(unit))
+    return spots
+
+
 def _read_state(fs: Flowsheet, entry: Any, where: str) -> tuple:
     """Read a held state: its geometry and what it was laid out with.
 
@@ -2387,7 +2425,8 @@ def _read_state(fs: Flowsheet, entry: Any, where: str) -> tuple:
     return (geometry,
             None if unhung is None else _read_geometry(fs, unhung, f"{where}.unhung", geometry),
             _read_switches(data.get("switches", {}), _SWITCHES, f"{where}.switches"),
-            tuple(faces), _read_beside(fs, data.get("beside", {}), f"{where}.beside"))
+            tuple(faces), _read_beside(fs, data.get("beside", {}), f"{where}.beside"),
+            _read_spots(fs, data.get("tap_spots", {}), f"{where}.tap_spots"))
 
 
 def _read_drawing(fs: Flowsheet, entry: Any, where: str) -> tuple:
@@ -2466,6 +2505,8 @@ def _read_layout(fs: Flowsheet, entry: Any, where: str) -> None:
             setattr(unit, "_stock_face", _flag(value.get("stock_face", False), f"{at}.stock_face"))
             setattr(unit, "_fit_pitch", _number(value.get("nozzle_pitch", 0.0),
                                                 f"{at}.nozzle_pitch"))
+        if "tap_spot" in value:
+            fs._spots.update(_read_spots(fs, {name: value["tap_spot"]}, f"{where}.units"))
         frame, tap = _read_frame(unit, value, at)
         unit.frame = frame
         if tap is not None:
@@ -2818,6 +2859,29 @@ def _write_beside(fs: Flowsheet, beside: dict) -> dict[str, Any]:
     return out
 
 
+def _write_spots(fs: Flowsheet, spots: dict) -> dict[str, Any]:
+    """Write the spots ``route()`` moved balloons' taps to.
+
+    Parameters
+    ----------
+    fs : Flowsheet
+        Sheet written.
+    spots : dict
+        What ``Flowsheet._spots`` holds.
+
+    Returns
+    -------
+    dict[str, Any]
+        Each balloon's ``[face, at]``, leaving out one whose attachment
+        has changed since.
+    """
+    from pandid.layout.attach import _attachment
+
+    return {unit.name: list(spots[id(unit)][0]) for unit in fs.units
+            if id(unit) in spots and isinstance(unit, Instrument)
+            and spots[id(unit)][1] == _attachment(unit)}
+
+
 def _write_geometry(fs: Flowsheet, geometry: tuple, base: tuple | None = None) -> dict[str, Any]:
     """Write a held geometry, leaving out each unit and line as in ``base``.
 
@@ -2873,7 +2937,7 @@ def _write_state(fs: Flowsheet, state: tuple) -> dict[str, Any]:
     dict[str, Any]
         The state entry.
     """
-    geometry, unhung, switches, stock, beside = state
+    geometry, unhung, switches, stock, beside, spots = state
     entry: dict[str, Any] = {"geometry": _write_geometry(fs, geometry)}
     if unhung is not None:
         entry["unhung"] = _write_geometry(fs, unhung, geometry)
@@ -2886,6 +2950,8 @@ def _write_state(fs: Flowsheet, state: tuple) -> dict[str, Any]:
         entry["stock"] = faces
     if hung := _write_beside(fs, beside):
         entry["beside"] = hung
+    if moved := _write_spots(fs, spots):
+        entry["tap_spots"] = moved
     return entry
 
 
@@ -2933,7 +2999,7 @@ def _write_layout(fs: Flowsheet, spec: dict) -> dict[str, Any] | None:
     """
     if fs._layout_stale or fs._route_stale or any(s.route is None for s in fs.streams):
         return None
-    beside = _write_beside(fs, fs._beside)
+    beside, spots = _write_beside(fs, fs._beside), _write_spots(fs, fs._spots)
     units: dict[str, Any] = {}
     own: dict[str, Any] = {}
     for unit in fs.units:
@@ -2944,6 +3010,8 @@ def _write_layout(fs: Flowsheet, spec: dict) -> dict[str, Any] | None:
                                                 ranks=False)
         if getattr(unit, "_stock_face", False):
             entry["stock_face"] = True
+        if unit.name in spots:
+            entry["tap_spot"] = spots[unit.name]
         if getattr(unit, "_fit_pitch", 0.0):
             entry["nozzle_pitch"] = getattr(unit, "_fit_pitch")
         ranks: dict[str, Any] = {key: getattr(frame, key) for key in ("col", "row")
@@ -3284,7 +3352,8 @@ def _write_instrument(inst: Instrument) -> dict[str, Any]:
             if isinstance(inst.host, Stream) else inst.host.name
         )
         if isinstance(inst.host, Stream):
-            entry["at"] = inst.at
+            if inst._at_stated:
+                entry["at"] = inst.at
         elif inst._face_stated:
             entry["face"] = inst.face
         if inst.offset != 45.0:

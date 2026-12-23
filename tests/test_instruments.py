@@ -1343,11 +1343,11 @@ def test_a_tap_is_drawn_off_a_nozzle_its_face_carries(pinned: bool) -> None:
         ("pump", "suction", "W"),
     ],
 )
-def test_a_tap_beside_a_nozzle_stays_on_the_drawn_outline(
+def test_a_tap_beside_a_nozzle_lands_on_the_drawn_outline(
     kind: str, nozzle: str, face: str
 ) -> None:
-    """Check that a tap on a face with no straight wall beside its nozzle stays put."""
-    from pandid.portgeom import face_point
+    """Check that a tap on a face a line leaves meets the drawn outline, not the box."""
+    from pandid.portgeom import drawn_point, face_point
     from pandid.render.svg import tap_lines
 
     fs = Flowsheet("outline")
@@ -1370,7 +1370,9 @@ def test_a_tap_beside_a_nozzle_stays_on_the_drawn_outline(
     middle = face_point(unit, frame_of(unit), face)[0]
     # The mixer's apex, the drum's head and the exchanger's shell meet the
     # box only at the nozzle; the pump's casing at the face's middle.
-    assert tap == pytest.approx(middle), f"{tap} left the outline at {middle}"
+    drawn = drawn_point(unit, frame_of(unit), face, tap[0 if face in "NS" else 1])
+    assert drawn is not None
+    assert tap == pytest.approx(middle) or math.dist(tap, drawn) < 0.01, f"{tap} is off {drawn}"
 
 
 def test_a_placement_is_still_a_placement():

@@ -474,4 +474,6 @@ def test_a_pressure_tap_on_an_agitated_vessels_top_meets_the_shell():
     x0, y0, _x1, y1 = _box(d)
     assert y1 - y0 > _SHELL_H, "the premise: the motor stands on the shell"
     (line,) = _polylines(_taps_group(fs.to_svg(check=False)))
-    assert [*line[0]] == pytest.approx([x0 + _SHELL_W / 2, y1 - _SHELL_H])
+    tap, motor = line[0], x0 + _SHELL_W / 2
+    assert y1 - _SHELL_H <= tap[1] < y1 - _SHELL_H + 10, "on the head"
+    assert abs(tap[0] - motor) > 10, "beside the motor, not through it"
