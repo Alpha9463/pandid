@@ -17,7 +17,7 @@ from pandid.render import furniture as F
 from pandid.render.escape import escaped, fmt, ident
 from pandid.render.pipe_marks import pipe_marks
 from pandid.render.line_markers import MARKER_TYPE, line_markers
-from pandid.render.symbols import (ARROWHEAD, _STROKE, _TAG_TYPE, closed_marking,
+from pandid.render.symbols import (ARROWHEAD, _STROKE, _TAG_TYPE, balloon_tag, closed_marking,
                                    default_registry, fail_marking, logic_lettering,
                                    wears_arrowhead)
 from pandid.render.weights import LineWeight, M
@@ -4716,11 +4716,8 @@ class SvgRenderer:
         list[str]
             SVG ``<text>`` lines.
         """
-        from pandid.units import split_tag
-
         variant = getattr(u, "variant", "default")
-        tag = getattr(u, "tag", "") or u.name
-        top, bot = split_tag(getattr(u, "type", "") or tag, getattr(u, "number", "") or "")
+        top, bot = balloon_tag(u)
         cx, cy = x + u_width / 2, y + u_height / 2
         display = getattr(u, "display", "field")
         if getattr(u, "symbol_type", variant) in _DIAMOND_BALLOONS:
@@ -4728,15 +4725,16 @@ class SvgRenderer:
                     f'font-size="{size:g}" ' + 'font-weight="bold" ' * bold
                     + f'text-anchor="middle" dominant-baseline="middle">{escaped(text)}</text>'
                     for text, dy, size, bold in logic_lettering(u)]
-        if not top:
-            return [f'    <text x="{cx}" y="{cy}" font-family="sans-serif" '
-                    f'font-size="{_TAG_TYPE:g}" text-anchor="middle" '
-                    f'dominant-baseline="middle">{escaped(bot or top)}</text>']
         # Letters above a location bar and the number below it.
         letters_dy, number_dy = (-10, 11) if display != "field" else (-4, 10)
+        if not top:
+            y = cy if display == "field" else cy + number_dy
+            return [f'    <text x="{cx}" y="{y}" font-family="sans-serif" '
+                    f'font-size="{_TAG_TYPE:g}" text-anchor="middle" '
+                    f'dominant-baseline="middle">{escaped(bot or top)}</text>']
         out = [f'    <text x="{cx}" y="{cy + letters_dy}" font-family="sans-serif" '
                f'font-size="{_TAG_TYPE:g}" font-weight="bold" text-anchor="middle" '
-               f'dominant-baseline="middle">{escaped(top.upper())}</text>']
+               f'dominant-baseline="middle">{escaped(top)}</text>']
         if bot:
             out.append(f'    <text x="{cx}" y="{cy + number_dy}" font-family="sans-serif" '
                        f'font-size="11" text-anchor="middle" '

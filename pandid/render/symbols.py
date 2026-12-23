@@ -1174,6 +1174,26 @@ def logic_symbol(outline: str, display: str = "field", half: float = _LOGIC_HALF
         label_pos="center", id_suffix=suffix, stretchable=False, trim=True)
 
 
+def balloon_tag(unit) -> "tuple[str, str]":
+    """Return the letters, in capitals, and the number a balloon draws.
+
+    Parameters
+    ----------
+    unit : Unit
+        Balloon.
+
+    Returns
+    -------
+    tuple[str, str]
+        Letters and loop number, either of them empty.
+    """
+    from pandid.units import Instrument, split_tag
+
+    letters, number = ((unit.type, unit.number) if isinstance(unit, Instrument)
+                       else split_tag(unit.tag))
+    return letters.upper(), "" if number is None else str(number)
+
+
 def logic_lettering(unit) -> "list[tuple[str, float, float, bool]]":
     """Return the lines lettered in a trip or logic balloon.
 
@@ -1192,7 +1212,7 @@ def logic_lettering(unit) -> "list[tuple[str, float, float, bool]]":
         Each line's text, height from the balloon's centre, font size
         and whether it is bold.
     """
-    letters, number = unit.type.upper(), unit.number
+    letters, number = balloon_tag(unit)
     above, below = _LOGIC_LETTERING[unit.display]
     if unit.display == "field" and not (letters and number):
         above = below = 0.0

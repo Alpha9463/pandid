@@ -40,7 +40,7 @@ from pandid.render.svg import (_DIAMOND_BALLOONS, _ENCLOSURE_STROKE,
                                stream_numbers, stream_polyline, tap_lines, tap_marks,
                                mark_box, tap_route)
 from pandid.render.symbols import (ARROWHEAD, _BODY_INK, _LOOP_TYPE, STEM_FOOT, TRAP_BODY_D,
-                                   TRAP_LEAD, TRAP_W, actuator_art, closed_marking,
+                                   TRAP_LEAD, TRAP_W, actuator_art, balloon_tag, closed_marking,
                                    default_registry, fail_marking, logic_lettering,
                                    overlay_boxes, wears_arrowhead)
 from pandid.render.weights import LineWeight
@@ -1394,14 +1394,11 @@ class DrawioRenderer:
         tuple[str, list[str], tuple[float, float]]
             HTML label, style keys and the ``(dx, dy)`` offset.
         """
-        from pandid.units import split_tag
-
         if u.kind == "instrument":
-            letters, number = split_tag(getattr(u, "type", "") or u.tag,
-                                        getattr(u, "number", "") or "")
+            letters, number = balloon_tag(u)
             display = getattr(u, "display", "field")
             diamond = getattr(u, "symbol_type", u.variant) in _DIAMOND_BALLOONS
-            parts = [part for part in (letters.upper(), number) if part]
+            parts = [part for part in (letters, number) if part]
             text = "<br>".join(_html_text(part) for part in parts)
             offset = (0.0, 0.0)
             if diamond:
@@ -1412,7 +1409,10 @@ class DrawioRenderer:
                     text = f'<div style="line-height:{fmt(pitch, 2)}px">{text}</div>'
                 elif heights:
                     offset = (0.0, fit.length(heights[0]))
-            elif display != "field" and len(parts) > 1:
+            elif display != "field" and len(parts) == 1:
+                # A single line keeps to its side of the bars.
+                offset = (0.0, fit.length(-10.0 if letters else 11.0))
+            elif display != "field" and parts:
                 # Letters above the bars and the number below, as on the
                 # sheet.
                 text = f'<div style="line-height:{fmt(fit.length(21.0), 2)}px">{text}</div>'

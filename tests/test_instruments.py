@@ -1,5 +1,6 @@
 """Check instrument balloons: tags, attachment, placement and signal lines."""
 
+import html
 import math
 import re
 import warnings
@@ -136,6 +137,31 @@ def test_a_diamond_letters_its_whole_tag_inside_its_outline(variant, display, ta
         reach = max(cy - (y - 0.46 * size), y + 0.26 * size - cy)
         assert x == cx
         assert text_width(text, size, bold) / 2 + reach < frame.w / 2 - 1
+
+
+@pytest.mark.parametrize("variant", ["default", "shared", "computer"])
+@pytest.mark.parametrize("tag, side", [("508", 1), ("ESD", -1)])
+def test_a_lone_number_or_letters_clears_the_location_bar(variant, tag, side):
+    """Check that half a tag stays on its side of the bar in SVG and draw.io."""
+    fs = Flowsheet("i")
+    inst = fs.add(U.Instrument(tag, variant=variant, display="central")).pin(x=200, y=200)
+    fs.layout()
+    frame = frame_of(inst)
+    drawn = re.findall(rf'<text x="[\d.]+" y="([\d.]+)"[^>]*>{tag}<', fs.to_svg(check=False))
+    assert len(drawn) == 1
+    assert side * (float(drawn[0]) - frame.y - frame.h / 2) >= 7
+    offset = re.search(r'y="(-?[\d.]+)" as="offset"', fs.to_drawio(check=False))
+    assert offset and side * float(offset[1]) >= 7
+
+
+@pytest.mark.parametrize("variant", ["default", "sis"])
+def test_a_loop_number_set_later_is_drawn(variant):
+    """Check that a whole number assigned after construction is drawn, zero included."""
+    fs = Flowsheet("i")
+    inst = fs.add(U.Instrument("FT", 1, variant=variant))
+    setattr(inst, "number", 0)
+    assert ">0</text>" in fs.to_svg()
+    assert re.search(r"FT<br>0\b", html.unescape(fs.to_drawio()))
 
 
 def test_a_diamond_grows_only_for_a_tag_that_needs_it():
