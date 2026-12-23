@@ -3457,6 +3457,8 @@ class Flowsheet:
 
         fallbacks = {i for i, s in enumerate(self.streams)
                      if s.route is not None and s.route.used_fallback and not s.route.manual}
+        if not fallbacks:
+            return False
         through = {c.streams[0] for c in analyze_conflicts(self)
                    if c.kind in ("route-crosses-unit", "blocked-exit")} & fallbacks
         if not through:
