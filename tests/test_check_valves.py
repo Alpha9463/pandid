@@ -11,6 +11,7 @@ from pandid import Flowsheet, devices, spec, units as U
 from pandid.render.drawio import DrawioRenderer
 from pandid.render.symbols import default_registry
 from pandid.route_geometry import stream_polyline
+from pandid.routing.metrics import crossing_count
 
 # Every form sits on a 24.5 x 15 body whose top-left corner is at (3.75, 3.75),
 # under the check dot centred on that corner; the seat is at (16, 11.25).
@@ -270,6 +271,15 @@ def test_a_foot_valve_on_a_long_drop_hangs_from_the_level_run():
     assert {i.code for i in fs.validate()} <= {"stream-table-missing"}
 
 
+def test_a_foot_valve_ahead_of_a_pump_left_of_its_tank_crosses_no_line():
+    """Leave the valve under the tank, clear of the pump's discharge."""
+    pump = U.Pump("P-1")
+    pump.pin(x=240, y=510)
+    fs, _ = _sump(pump, (400, 300))
+    fs.to_svg(diagram="p&id")
+    assert crossing_count([stream_polyline(s) for s in fs.streams]) == 0
+
+
 def test_a_foot_valve_takes_the_longest_level_run():
     """Leave the short level stub at the nozzle for the longer run beyond it."""
     pump = U.Pump("P-1", variant="submersible")
@@ -277,3 +287,70 @@ def test_a_foot_valve_takes_the_longest_level_run():
     fs, _ = _sump(pump, (400, 400), U.Vessel("V-1"))
     fs.to_svg(diagram="p&id")
     assert {i.code for i in fs.validate()} <= {"stream-table-missing"}
+
+
+def test_a_foot_valve_alone_on_its_run_stands_midway_along_it():
+    """Leave room for a pipe between the valve and the pump past it."""
+    pump = U.Pump("P-1", variant="submersible")
+    pump.pin(x=650, y=400)
+    fs, _ = _sump(pump, (400, 400), U.Vessel("V-1"))
+    fs.to_svg(diagram="p&id")
+    assert {i.code for i in fs.validate()} <= {"stream-table-missing"}
+
+
+@pytest.mark.parametrize("variant", ["default", "submersible"])
+def test_a_foot_valve_stands_clear_of_the_gate_after_it(variant):
+    """Draw both on one pipe, with neither over the other nor the pump."""
+    fs = Flowsheet("sump")
+    vessel = fs.add(U.Vessel("V-1"))
+    foot = fs.add(devices.CheckValve("FV-1", variant="foot"))
+    gate = fs.add(U.Valve("HV-1", variant="gate"))
+    pump = fs.add(U.Pump("P-1", variant=variant))
+    fs.connect(vessel.outlet, foot.inlet)
+    fs.connect(foot.outlet, gate.inlet)
+    fs.connect(gate.outlet, pump.suction)
+    fs.connect(pump.discharge, fs.add(U.Product("Out")).inlet)
+    fs.to_svg(diagram="p&id")
+    assert {i.code for i in fs.validate()} <= {"stream-table-missing"}
+
+
+@pytest.mark.parametrize("ahead", [["gate"], ["strainer", "strainer"]])
+def test_foot_valves_on_parallel_pumps_stand_clear_of_the_lines_beside_them(ahead):
+    """Draw three pumps, each behind its fittings and a foot valve, with none over another."""
+    fs = Flowsheet("sump")
+    split = fs.add(U.Splitter("H", n_outlets=3))
+    fs.connect(fs.add(U.Feed("Pond")).outlet, split.inlet)
+    for k in range(3):
+        kinds = {"gate": U.Valve, "strainer": U.Fitting}
+        fittings = [fs.add(kinds[v](f"{v[:2]}-{k}{n}", variant=v)) for n, v in enumerate(ahead)]
+        foot = fs.add(devices.CheckValve(f"FV-{k}", variant="foot"))
+        pump = fs.add(U.Pump(f"P-{k}"))
+        line = [split.outlets[k]]
+        for device in (*fittings, foot):
+            line += [device.inlet, device.outlet]
+        line += [pump.suction, pump.discharge, fs.add(U.Product(f"O{k}")).inlet]
+        for source, dest in zip(line[::2], line[1::2]):
+            fs.connect(source, dest)
+    fs.to_svg(diagram="p&id")
+    assert not [i for i in fs.validate() if i.code == "unit-overlap"]
+
+
+def test_four_parallel_pumps_drawn_from_below_keep_their_fittings_apart():
+    """Draw each check valve and gate after a pump clear of the next pump's."""
+    fs = Flowsheet("sump")
+    split = fs.add(U.Splitter("H", n_outlets=4))
+    fs.connect(fs.add(U.Feed("Feed")).outlet, split.inlet)
+    mix = fs.add(U.Mixer("M", n_inlets=4))
+    for k in range(4):
+        foot = fs.add(devices.CheckValve(f"FV-{k}", variant="foot"))
+        pump = fs.add(U.Pump(f"P-{k}", variant="vertical_turbine"))
+        check = fs.add(devices.CheckValve(f"NRV-{k}"))
+        gate = fs.add(U.Valve(f"HD-{k}", variant="gate"))
+        fs.connect(split.outlets[k], foot.inlet)
+        fs.connect(foot.outlet, pump.suction)
+        fs.connect(pump.discharge, check.inlet)
+        fs.connect(check.outlet, gate.inlet)
+        fs.connect(gate.outlet, mix.inlets[k])
+    fs.connect(mix.outlet, fs.add(U.Product("Out")).inlet)
+    fs.to_svg(diagram="p&id")
+    assert not [i for i in fs.validate() if i.code == "unit-overlap"]
