@@ -265,6 +265,44 @@ def test_a_loop_is_cut_at_its_last_declared_stream_in_any_order(
         assert _cuts(_reordered(fs, seed)) == {(cut, "out_1")}, seed
 
 
+def _two_towers(tags: str) -> Flowsheet:
+    """Return a two-tower circuit with a feed to each tower and both lines between declared."""
+    fs = Flowsheet("circuit")
+    a, b = (fs.add(U.Block(t, inputs=["W", "W"], outputs=["E"])) for t in tags[:2])
+    pump, machine = fs.add(U.Pump(tags[2])), fs.add(U.Compressor(tags[3]))
+    for tower in (a, b):
+        fs.connect(fs.add(U.Feed(f"to {tower.name}")).outlet, tower.in_2)
+    fs.connect(a.out_1, pump.suction)
+    fs.connect(pump.discharge, b.in_1, draw_as_recycle=True)
+    fs.connect(b.out_1, machine.suction)
+    fs.connect(machine.discharge, a.in_1, draw_as_recycle=True)
+    return fs
+
+
+def test_renaming_units_does_not_move_the_cut_between_two_declared_streams() -> None:
+    """Check that streams equally far from the feeds are told apart without their names."""
+    for tags in ("ABCD", "BADC", "DCBA", "CDAB"):
+        fs = _two_towers(tags)
+        for seed in range(4):
+            assert _cuts(_reordered(fs, seed)) == {(tags[2], "discharge")}, (tags, seed)
+
+
+@pytest.mark.parametrize("declared", [False, True])
+def test_a_stream_back_to_its_own_unit_is_a_recycle(declared: bool) -> None:
+    """Check that a self-loop is cut, alone and on a unit of a larger loop."""
+    fs = Flowsheet("self-loop")
+    a, b = (fs.add(U.Block(t, inputs=["W"] * 3, outputs=["E"] * 2)) for t in "AB")
+    fs.connect(fs.add(U.Feed("F")).outlet, a.in_1)
+    fs.connect(a.out_1, b.in_1)
+    fs.connect(a.out_2, a.in_2, draw_as_recycle=declared)
+    assert _cuts(fs) == {("A", "out_2")}
+    fs.connect(b.out_1, a.in_3, draw_as_recycle=True)
+    assert _cuts(fs) == {("A", "out_2"), ("B", "out_1")}
+    fs.layout()
+    assert a.frame is not None and b.frame is not None
+    assert a.frame.x < b.frame.x
+
+
 def test_overlapping_loops_are_each_cut_at_their_declared_stream() -> None:
     """Check a loop inside another and two loops that share a unit."""
     fs = Flowsheet("nested")

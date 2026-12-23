@@ -81,7 +81,8 @@ def _cut_declared(streams: list["Stream"]) -> None:
     """Move the cut of each loop with a declared stream to that stream.
 
     Of several declared streams on one loop, cut the one furthest from
-    the feeds, unless another closes a loop of its own.
+    the feeds, unless another closes a loop of its own. Order streams
+    equally far by what their units are and connect to, then by name.
 
     Parameters
     ----------
@@ -96,7 +97,9 @@ def _cut_declared(streams: list["Stream"]) -> None:
     # Measure a loop no feed reaches from the units its declared streams return to.
     returns = _steps(_sources(plain), streams)
     steps = {**returns, **_steps(_sources(streams), streams)}
-    declared.sort(key=lambda s: (steps.get(s.source.owner, 0), s.source.owner.name, s.source.name))
+    classes = _classes(streams)
+    declared.sort(key=lambda s: (steps.get(s.source.owner, 0), classes[s.source.owner],
+                                 s.source.name, s.source.owner.name))
 
     for s in plain:
         s._is_recycle = s._is_recycle and s.source.owner in _steps([s.dest.owner], plain)
@@ -105,6 +108,39 @@ def _cut_declared(streams: list["Stream"]) -> None:
         s._is_recycle = s.source.owner in _steps([s.dest.owner], kept)
         if not s._is_recycle:
             kept.append(s)
+
+
+def _classes(streams: list["Stream"]) -> dict["Unit", int]:
+    """Number units by kind and connections, giving like units one number.
+
+    Two units are alike when their kinds match and the same nozzles join
+    them to units that are alike. Names and sheet order play no part.
+
+    Parameters
+    ----------
+    streams : list[Stream]
+        Streams that join the units.
+
+    Returns
+    -------
+    dict[Unit, int]
+        Class number of each unit joined.
+    """
+    units = {u for s in streams for u in (s.source.owner, s.dest.owner)}
+    kinds = sorted({u.kind for u in units})
+    classes = {u: kinds.index(u.kind) for u in units}
+    count = 0
+    while len(set(classes.values())) > count:
+        count = len(set(classes.values()))
+        joins: dict["Unit", list[tuple]] = {u: [] for u in units}
+        for s in streams:
+            a, b, nozzles = s.source.owner, s.dest.owner, (s.source.name, s.dest.name)
+            joins[a].append((0, *nozzles, s.draw_as_recycle, classes[b]))
+            joins[b].append((1, *nozzles, s.draw_as_recycle, classes[a]))
+        seen = {u: (classes[u], *sorted(joins[u])) for u in units}
+        number = {key: i for i, key in enumerate(sorted(set(seen.values())))}
+        classes = {u: number[seen[u]] for u in units}
+    return classes
 
 
 def _sources(streams: list["Stream"]) -> list["Unit"]:
