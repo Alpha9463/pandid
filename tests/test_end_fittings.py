@@ -15,6 +15,8 @@ from pandid import (
     Plug,
     Product,
     Pump,
+    Reactor,
+    Tank,
     Tee,
     Valve,
     Vessel,
@@ -23,6 +25,7 @@ from pandid.layout.attach import _free_face, _nozzle_keepouts
 from pandid.portgeom import port_point, resolve_port, unit_box
 from pandid.render.symbols import default_registry
 from pandid.units import Unit
+from pandid.validate import _pin_call
 
 #: Each class, its variant, its box and the points its mark passes
 #: through: the neck from the nozzle, then the closure.
@@ -295,6 +298,31 @@ def test_an_overlap_with_a_seated_fitting_names_its_host():
     assert not any("on CAP" in m for m in found)
 
 
+def test_two_fittings_on_one_host_are_parted_by_a_larger_host():
+    """Check the cure for two fittings overlapping on one host is a larger host, and works."""
+
+    def overlaps(width: float) -> list[str]:
+        fs = Flowsheet("Crowded")
+        tank = fs.add(Tank("T", width=width, height=40))
+        fs.connect(fs.add(Feed("Feed")).outlet, tank.inlet)
+        fs.connect(tank.outlet, fs.add(Product("Product")).inlet)
+        fs.add(Cap(), on=tank.vent)
+        fs.add(Cap(), on=tank.relief)
+        fs.route()
+        return [i.message for i in fs.validate(diagram="p&id") if i.code == "unit-overlap"]
+
+    (found,) = overlaps(25)
+    assert "No pin parts them" in found and "a larger width= or height=" in found
+    assert ".pin(" not in found
+    assert overlaps(40) == []
+
+
+def test_the_pin_call_for_a_seated_fitting_pins_its_host():
+    """Check the pin() advice for a seated fitting names its host."""
+    fs, vessel = _vessel_sheet()
+    assert _pin_call(fs.add(Cap(), on=vessel.vent)) == "call .pin(x=..., y=...) on V-101"
+
+
 def test_a_fitting_on_a_packaged_unit_is_in_its_package():
     """Check a fitting drawn on a package member is not reported outside the package."""
     fs, vessel = _vessel_sheet()
@@ -309,7 +337,12 @@ def test_a_fitting_is_placed_only_by_the_port_it_closes(call: str):
     """Check a seated fitting refuses nozzle() and pin(), and a placed one is not seated."""
     fs, vessel = _vessel_sheet()
     cap = fs.add(Cap(), on=vessel.vent)
-    with pytest.raises(ValueError, match="placed by the port it closes"):
+    cure = (
+        r"reaches out of V-101\.vent, which is drawn on N only"
+        if call == "nozzle"
+        else r"call \.pin\(\) on V-101"
+    )
+    with pytest.raises(ValueError, match=f"placed by the port it closes.*{cure}"):
         if call == "nozzle":
             cap.nozzle("inlet", "W")
         else:
@@ -326,9 +359,23 @@ def test_on_names_the_unit_given_for_a_port():
     """Check on= with a unit says to give one of its ports."""
     fs, vessel = _vessel_sheet()
     with pytest.raises(
-        ValueError, match=r"V-101 is a unit\. Give the port it closes, as on=V-101\.vent"
+        ValueError,
+        match=r"line end, but V-101 is a unit\. Give the port it closes, as on=V-101\.vent",
     ):
         fs.add(Cap(), on=vessel)  # type: ignore[arg-type]
+
+
+def test_the_nozzle_refusal_names_the_host_call_that_turns_the_fitting():
+    """Check a seated fitting's nozzle() refusal names a host nozzle() call that works."""
+    fs = Flowsheet("Turn")
+    reactor = fs.add(Reactor("R-1"))
+    flange = fs.add(BlindFlange(), on=reactor.outlet)
+    with pytest.raises(ValueError, match=r"R-1\.nozzle\('outlet', face\) turns it"):
+        flange.nozzle("inlet", "E")
+    reactor.nozzle("outlet", "E")
+    fs.route()
+    assert flange.frame is not None and flange.frame.orientation == 0
+    _assert_seated(flange, reactor, "outlet")
 
 
 @pytest.mark.parametrize("port", ["signal", "energy", "drive"])

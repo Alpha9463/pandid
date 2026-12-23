@@ -1109,7 +1109,7 @@ class Flowsheet:
             if not isinstance(on, Port):
                 from pandid.units import Unit
 
-                given, example = ((f"{on.name} is a unit", f"{on.name}.{next((n for n, p in on.ports.items() if p.stream is None), 'outlet')}")
+                given, example = ((f"but {on.name} is a unit", f"{on.name}.{next((n for n, p in on.ports.items() if p.stream is None), 'outlet')}")
                                   if isinstance(on, Unit) else ("not a line", "valve.outlet"))
                 raise ValueError(
                     f"{unit.name}: an end fitting closes a free nozzle or line end, "

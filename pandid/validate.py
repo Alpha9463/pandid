@@ -167,6 +167,10 @@ def _overlap_cure(a, b) -> str:
     """
     from pandid.streams import Stream
 
+    if _placer(a) is _placer(b):
+        host = _placer(a).name
+        return (f"{_seat(a)}{_seat(b)}No pin parts them, since both move with {host}: give "
+                f"{host} more room between its nozzles, as a larger width= or height=")
     if _placer(a) is not a or _placer(b) is not b:
         return _seat(a) + _seat(b) + _overlap_cure(_placer(a), _placer(b))
 
@@ -245,7 +249,7 @@ def _move_cure(u) -> str:
                 f"(now {now}) and offset= (now {u.offset:g}): call .attach(<the "
                 f"{host.name} {'stream' if stream else 'unit'}>, {key}=..., "
                 f"offset=...{kept}) on {u.name}")
-    return f"Move {u.name} clear of it: {_pin_call(u)}"
+    return f"{_seat(u)}Move {_placer(u).name} clear of it: {_pin_call(u)}"
 
 
 def _taps_off_wall(fs) -> list["Issue"]:

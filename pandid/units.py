@@ -3767,10 +3767,18 @@ def _placed_by_port(fitting: EndFitting, call: str) -> str:
     str
         The refusal, naming the unit to move instead.
     """
+    from pandid.portgeom import port_faces
+
     on = fitting.on
-    cure = ("build it without one" if on is None
-            else f"call .pin() on {on.owner.name}" if call == "pin"
-            else f"{on.owner.name}.nozzle({on.name!r}, face) turns it")
+    if on is None:
+        cure = "build it without one"
+    elif call == "pin":
+        cure = f"call .pin() on {on.owner.name}"
+    else:
+        faces = port_faces(on.owner, on.name)
+        cure = (f"{on.owner.name}.nozzle({on.name!r}, face) turns it, to one of {faces}"
+                if len(faces) > 1 else
+                f"it reaches out of {on.owner.name}.{on.name}, which is drawn on {faces[0]} only")
     return f"{fitting.name} is placed by the port it closes, so it takes no {call}(); {cure}"
 
 
