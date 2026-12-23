@@ -610,6 +610,18 @@ def test_a_tagged_fitting_is_scheduled_like_a_valve():
     ]
 
 
+def test_on_names_no_shaft_port_as_the_example():
+    """Check on= with a pump whose pipe ports are closed suggests no shaft port."""
+    fs = Flowsheet("Shaft")
+    pump = fs.add(Pump("P-1"))
+    fs.add(Cap(), on=pump.suction)
+    fs.add(Cap(), on=pump.discharge)
+    with pytest.raises(
+        ValueError, match=r"but P-1 is a unit\. Give the port it closes, as on=valve\.outlet"
+    ):
+        fs.add(Cap(), on=pump)  # type: ignore[arg-type]
+
+
 def test_a_typed_tag_takes_a_side_and_a_default_name_takes_none():
     """Check label_pos sets a tagged fitting's side and is refused without a tag."""
     fs, vessel = _vessel_sheet()
