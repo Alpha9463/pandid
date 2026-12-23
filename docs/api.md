@@ -400,7 +400,8 @@ two across every symbol; `variant=` selects the symbol: `"default"`,
 `"shared"`, `"computer"`, `"sis"`, `"logic"` or `"interlock"`. Each draws its
 letters over its number; a `"sis"`, `"logic"` or `"interlock"` diamond grows to
 fit them, and `fs.add_instrument("508", variant="interlock")` draws a bare
-number.
+number. `offset=` is the distance from the tap to the balloon's centre: 45 when
+omitted, plus half of what a diamond has grown.
 `fs.add_balloon(element)` gives a primary fitting its balloon.
 `function=` draws a function block touching the balloon at a clear corner,
 upper right first: `fs.add_instrument("FY", 101, acting_on=fv, function="I/P")`.

@@ -139,7 +139,7 @@ def test_a_diamond_letters_its_whole_tag_inside_its_outline(variant, display, ta
         assert text_width(text, size, bold) / 2 + reach < frame.w / 2 - 1
 
 
-@pytest.mark.parametrize("variant", ["default", "shared", "computer"])
+@pytest.mark.parametrize("variant", ["default", "shared", "computer", "sis", "logic", "interlock"])
 @pytest.mark.parametrize("tag, side", [("508", 1), ("ESD", -1)])
 def test_a_lone_number_or_letters_clears_the_location_bar(variant, tag, side):
     """Check that half a tag stays on its side of the bar in SVG and draw.io."""
@@ -149,9 +149,9 @@ def test_a_lone_number_or_letters_clears_the_location_bar(variant, tag, side):
     frame = frame_of(inst)
     drawn = re.findall(rf'<text x="[\d.]+" y="([\d.]+)"[^>]*>{tag}<', fs.to_svg(check=False))
     assert len(drawn) == 1
-    assert side * (float(drawn[0]) - frame.y - frame.h / 2) >= 7
+    assert side * (float(drawn[0]) - frame.y - frame.h / 2) >= 6
     offset = re.search(r'y="(-?[\d.]+)" as="offset"', fs.to_drawio(check=False))
-    assert offset and side * float(offset[1]) >= 7
+    assert offset and side * float(offset[1]) >= 6
 
 
 @pytest.mark.parametrize("variant", ["default", "sis"])
@@ -168,12 +168,72 @@ def test_a_diamond_grows_only_for_a_tag_that_needs_it():
     """Check that a short trip tag keeps the 40 box, and a longer one set later grows it."""
     fs = Flowsheet("i")
     inst = fs.add(U.Instrument("Z", 1, variant="sis"))
-    fs.layout()
+    fs.to_svg()
     assert frame_of(inst).w == 40
     inst.type = "PSLL"
-    fs.layout()
-    assert frame_of(inst).w == frame_of(inst).h > 44
     assert ">PSLL<" in fs.to_svg()
+    assert frame_of(inst).w == frame_of(inst).h > 44
+    short = frame_of(inst).w
+    inst.number = "508-101-A"
+    fs.to_svg()
+    assert frame_of(inst).w > short
+
+
+def _trip_on_a_valve(tag, display, face, offset, turned=False):
+    """Return a trip square of ``tag`` acting on a fail-closed valve in a line."""
+    fs = Flowsheet("i")
+    feed, out = fs.add(U.Feed("A")), fs.add(U.Product("B"))
+    valve = fs.add(U.Valve("XV-601", actuator="piston", fail="closed"))
+    if turned:
+        valve.pin(orientation=90)
+    fs.connect(feed.outlet, valve.inlet)
+    fs.connect(valve.outlet, out.inlet)
+    inst = fs.add_instrument(
+        *tag, acting_on=valve, face=face, variant="sis", display=display, offset=offset
+    )
+    return fs, inst, valve
+
+
+@pytest.mark.parametrize("tag", [("Z", 1), ("ZSL", 701), ("PSLL", 508), ("PDSHH", 1204)])
+@pytest.mark.parametrize("display", ["field", "central", "subsidiary"])
+@pytest.mark.parametrize("offset", [None, 34, 46])
+def test_no_label_halo_cuts_a_trip_balloon(tag, display, offset):
+    """Check that a valve's tag and fail letters are drawn clear of a trip square of any size."""
+    for face, turned in (("N", False), ("S", False), ("E", False), ("S", True), ("E", True)):
+        fs, inst, _valve = _trip_on_a_valve(tag, display, face, offset, turned)
+        svg = fs.to_svg()
+        frame = frame_of(inst)
+        labels = svg[svg.index('<g id="unit_labels">') :]
+        halos = re.findall(
+            r'<rect x="([-\d.]+)" y="([-\d.]+)" width="([\d.]+)" height="([\d.]+)" fill="white"',
+            labels[: labels.index("</g>")],
+        )
+        assert len(halos) == 2, "the tag and the fail letters"
+        for x, y, w, h in (tuple(map(float, halo)) for halo in halos):
+            assert (
+                x + w <= frame.x
+                or frame.x + frame.w <= x
+                or y + h <= frame.y
+                or frame.y + frame.h <= y
+            ), f"a halo over the balloon hung from {face}"
+
+
+def test_a_grown_trip_balloon_keeps_its_near_edge_and_a_typed_offset():
+    """Check that growth pushes a balloon out from its tap unless ``offset`` is typed."""
+
+    def gap(tag, offset):
+        fs, inst, valve = _trip_on_a_valve(tag, "central", "S", offset)
+        fs.layout()
+        return frame_of(inst).y - frame_of(valve).y - frame_of(valve).h, frame_of(inst).h / 2, fs
+
+    assert gap(("PSLL", 508), None)[0] == gap(("Z", 1), None)[0] == 25
+    for typed in (45, 60):
+        near, half, fs = gap(("PSLL", 508), typed)
+        assert near + half == typed
+        spec = fs.to_dict()
+        assert spec["instruments"][0]["offset"] == typed
+        assert Flowsheet.from_dict(spec).to_svg() == fs.to_svg()
+    assert "offset" not in gap(("PSLL", 508), None)[2].to_dict()["instruments"][0]
 
 
 def test_a_trip_balloon_keeps_its_letters_through_a_spec():

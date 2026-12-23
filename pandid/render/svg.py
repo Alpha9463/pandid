@@ -5019,7 +5019,17 @@ class SvgRenderer:
         assert plate is not None
         face, along = ((u_height, plate[3] - plate[1]) if upright
                        else (u_width, plate[2] - plate[0]))
-        return _step_aside(item, (face + along) / 2, ink, others)
+        room = (face + along) / 2
+        moved = _step_aside(item, room, ink, others)
+        # Still over a symbol, such as a balloon wider than the valve:
+        # slide as far as clears it.
+        spot = _unit_label_box(moved)
+        a, b = (1, 3) if upright else (0, 2)
+        over = [_obstacle(o) for v, o in symbols
+                if v is not u and spot is not None and boxes_overlap(spot, o)]
+        if not over:
+            return moved
+        return _step_aside(item, room + max(o[b] - o[a] for o in over), ink, others)
 
     def _draw_unit_labels(self, items):
         """Return the label pass: tags on white halos over the lines.

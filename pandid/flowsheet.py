@@ -1365,7 +1365,7 @@ class Flowsheet:
                        acting_on: "Stream | Unit | None" = None,
                        near: "Stream | Unit | None" = None,
                        at: float | str | None = None, face: str | None = None,
-                       offset: float = 45.0, angle: float = 90.0,
+                       offset: float | None = None, angle: float = 90.0,
                        variant: str = "default", **kwargs) -> "Instrument":
         """Add an ISA-5.1 instrument balloon.
 
@@ -1388,8 +1388,9 @@ class Flowsheet:
             Fraction along a stream host; a unit face here is deprecated.
         face : str or None, optional
             Face of a unit host, as for :meth:`Instrument.attach`.
-        offset : float, default=45.0
-            Distance from the tap to the balloon centre.
+        offset : float or None, optional
+            Distance from the tap to the balloon centre, as for
+            :meth:`Instrument.attach`; 45 when omitted.
         angle : float, default=90.0
             Branch angle from the host's reference direction.
         variant : str, default="default"
@@ -1442,7 +1443,7 @@ class Flowsheet:
                           acting_on: "Stream | Unit | None" = None,
                           near: "Stream | Unit | None" = None,
                           at: float | str | None = None, face: str | None = None,
-                          offset: float = 45.0, angle: float = 90.0,
+                          offset: float | None = None, angle: float = 90.0,
                           variant: str = "default", **kwargs) -> "Instrument":
         """Build a balloon, anchored to its host if one is given.
 
@@ -1458,8 +1459,9 @@ class Flowsheet:
             Fraction along a stream host; a unit face here is deprecated.
         face : str or None, optional
             Face of a unit host.
-        offset : float, default=45.0
-            Distance from the tap to the balloon centre.
+        offset : float or None, optional
+            Distance from the tap to the balloon centre, as for
+            :meth:`Instrument.attach`; 45 when omitted.
         angle : float, default=90.0
             Branch angle from the host's reference direction.
         variant : str, default="default"
