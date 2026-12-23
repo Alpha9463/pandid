@@ -2311,6 +2311,36 @@ def test_the_clearance_floor_is_twice_the_widest_rung_the_pair_is_drawn_on():
     assert asked / LineWeight.MAIN_FLOW.width == pytest.approx(2.0)
 
 
+def test_a_run_on_top_of_another_is_reported_until_it_is_drawn_clear():
+    """Check that overlaid runs are named by their ends, and that via() clears them."""
+    fs = Flowsheet("overlaid")
+    a = fs.add(U.Feed("A")).pin(x=60, y=200)
+    ap = fs.add(U.Product("AP")).pin(x=600, y=200)
+    b = fs.add(U.Feed("B")).pin(x=60, y=300)
+    bp = fs.add(U.Product("BP")).pin(x=600, y=300)
+    fs.connect(a.outlet, ap.inlet)
+    line = fs.connect(b.outlet, bp.inlet).via([(300, 300), (300, 200), (400, 200), (400, 300)])
+    fs.layout()
+    (issue,) = _found(fs, "lines-crowded")
+    assert issue.severity == "warning"
+    assert "S1 (A.outlet to AP.inlet) is drawn on top of S2 (B.outlet to BP.inlet)" in issue.message
+    assert "for 100px at y 200" in issue.message
+    line.via([(300, 300), (300, 210), (400, 210), (400, 300)])
+    assert _found(fs, "lines-crowded") == []
+
+
+def test_a_branch_and_its_header_are_not_on_top_of_each_other():
+    """Check that lines meeting at a tee and at a splitter are not reported crowded."""
+    fs = Flowsheet("branches")
+    tee, split = fs.add(U.Tee("T")), fs.add(U.Splitter("SP", n_outlets=2))
+    fs.connect(fs.add(U.Feed("F")).outlet, tee.inlet)
+    fs.connect(tee.outlet, split.inlet)
+    for i, port in enumerate((tee.branch, *split.outlets)):
+        fs.connect(port, fs.add(U.Product(f"P{i}")).inlet)
+    fs.route()
+    assert _found(fs, "lines-crowded") == []
+
+
 def test_two_runs_that_only_meet_end_to_end_are_not_parallel_lines():
     """Check that nearby runs sharing no length are not reported crowded."""
     fs = Flowsheet("abut")

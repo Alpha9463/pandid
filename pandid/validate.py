@@ -1925,7 +1925,7 @@ def _crowded_lines(lines: "Iterable[tuple[Stream, list[tuple[float, float]]]]"
     Returns
     -------
     list[Issue]
-        One warning per pair of streams with crowded parallel runs.
+        One warning per pair of streams with crowded or overlaid parallel runs.
     """
     from pandid.render.svg import _stream_rung
     from pandid.render.weights import M
@@ -1946,7 +1946,7 @@ def _crowded_lines(lines: "Iterable[tuple[Stream, list[tuple[float, float]]]]"
     seen: dict = {}
     for i, (sa, axis, a_lo, a_hi, a_at, aw) in enumerate(segments):
         for sb, b_axis, b_lo, b_hi, b_at, bw in segments[i + 1:]:
-            if b_axis != axis or a_at == b_at:
+            if b_axis != axis:
                 continue
             gap = abs(a_at - b_at) - aw / 2 - bw / 2
             need = max(2 * max(aw, bw), floor_mm / unit_mm)
@@ -1958,12 +1958,22 @@ def _crowded_lines(lines: "Iterable[tuple[Stream, list[tuple[float, float]]]]"
                 continue
             key = tuple(sorted((id(sa), id(sb))))
             if key not in seen or gap < seen[key][0]:
-                seen[key] = (gap, need, sa, sb, axis, a_at, b_at)
+                seen[key] = (gap, need, sa, sb, axis, a_at, b_at, overlap)
 
     out = []
-    for gap, need, sa, sb, axis, a_at, b_at in sorted(seen.values(), key=lambda v: v[0]):
+    for gap, need, sa, sb, axis, a_at, b_at, overlap in sorted(seen.values(), key=lambda v: v[0]):
         a, b = sa.name or sa.kind, sb.name or sb.kind
         where = "x" if axis == "v" else "y"
+        if gap < 0:
+            a, b = (f"{name} ({s.source.owner.name}.{s.source.name} to "
+                    f"{s.dest.owner.name}.{s.dest.name})" for name, s in ((a, sa), (b, sb)))
+            out.append(Issue(
+                "warning", "lines-crowded",
+                f"{a} is drawn on top of {'itself' if sa is sb else b} for {overlap:.0f}px "
+                f"at {where} {a_at:g}, so the two runs read as one line. Draw one of them "
+                f"clear of the other with via(), or pin() a unit whose nozzle is at that "
+                f"{where} to another"))
+            continue
         out.append(Issue(
             "warning", "lines-crowded",
             f"{a} and {b} run parallel at {where} {a_at:g} and {b_at:g}, leaving "
