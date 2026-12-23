@@ -218,3 +218,62 @@ def test_a_foot_valve_under_a_tank_stands_on_a_rise_of_its_pipe(gate):
     assert tank.frame is not None and foot.frame is not None and pump.frame is not None
     assert tank.frame.cx < foot.frame.x and foot.frame.x_max < pump.frame.x
     assert stream_polyline(down)[-2][1] > foot.frame.y_max
+
+
+def _sump(
+    pump: U.Unit, tank_xy: tuple[int, int] | None = None, tank: U.Unit | None = None
+) -> tuple[Flowsheet, U.Unit]:
+    """Build a tank, a foot valve and a pump, and return the sheet and the valve."""
+    fs = Flowsheet("sump")
+    tank = fs.add(tank or U.Tank("TK-1", variant="open_top"))
+    if tank_xy is not None:
+        tank.pin(x=tank_xy[0], y=tank_xy[1])
+    foot = fs.add(devices.CheckValve("FV-1", variant="foot"))
+    fs.add(pump)
+    fs.connect(tank.ports["out_1"], foot.inlet)
+    fs.connect(foot.outlet, pump.ports["suction"])
+    fs.connect(pump.ports["discharge"], fs.add(U.Product("Out")).inlet)
+    return fs, foot
+
+
+@pytest.mark.parametrize("source", [U.Tank, U.Vessel])
+@pytest.mark.parametrize("variant", ["submersible", "vertical_turbine"])
+def test_a_foot_valve_stands_clear_of_a_pump_drawn_from_below(variant, source):
+    """Hang the valve between tank and pump, off the short rise into the suction."""
+    pump = U.Pump("P-1", variant=variant)
+    fs, foot = _sump(pump, tank=source("TK-1"))
+    fs.to_svg(diagram="p&id")
+    assert foot.frame is not None and pump.frame is not None
+    assert foot.frame.x_max < pump.frame.x
+    assert {i.code for i in fs.validate()} <= {"stream-table-missing"}
+
+
+@pytest.mark.parametrize("x", [150, 200, 230, 260, 300])
+def test_a_foot_valve_stands_clear_of_a_pump_pinned_under_its_tank(x):
+    """Draw the sheet, with the valve above the pump and below the tank."""
+    pump = U.Pump("P-1")
+    pump.pin(x=x, y=350)
+    fs, foot = _sump(pump, (200, 100))
+    fs.to_svg(diagram="p&id")
+    assert foot.frame is not None and pump.frame is not None
+    assert foot.frame.y_max < pump.frame.y
+
+
+def test_a_foot_valve_on_a_long_drop_hangs_from_the_level_run():
+    """Take the level leg over a longer falling one, so no run is drawn over another."""
+    pump = U.Pump("P-1")
+    pump.pin(x=350, y=500)
+    fs, foot = _sump(pump, (100, 100))
+    fs.to_svg(diagram="p&id")
+    assert foot.frame is not None
+    assert foot.frame.x > 140
+    assert {i.code for i in fs.validate()} <= {"stream-table-missing"}
+
+
+def test_a_foot_valve_takes_the_longest_level_run():
+    """Leave the short level stub at the nozzle for the longer run beyond it."""
+    pump = U.Pump("P-1", variant="submersible")
+    pump.pin(x=490, y=460)
+    fs, _ = _sump(pump, (400, 400), U.Vessel("V-1"))
+    fs.to_svg(diagram="p&id")
+    assert {i.code for i in fs.validate()} <= {"stream-table-missing"}

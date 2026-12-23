@@ -8,7 +8,7 @@ members state no position, turn, mirror or nozzle face.
 from __future__ import annotations
 
 from contextlib import contextmanager
-from itertools import accumulate
+from itertools import accumulate, chain
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Callable, Iterator, Union
 
@@ -705,7 +705,7 @@ def _main_width(assembly: StationAssembly) -> float:
     return sum(resolve_size(unit)[0] for unit in main) + assembly.gap * (len(main) - 1)
 
 
-def _length(element: Element, leg: Leg, upright: bool = False, hung: bool = False) -> float:
+def _length(element: Element, leg: Leg, upright: bool = False, across: bool = False) -> float:
     """Return the room an element takes along a leg.
 
     Parameters
@@ -716,15 +716,14 @@ def _length(element: Element, leg: Leg, upright: bool = False, hung: bool = Fals
         Leg it sits on.
     upright : bool, default=False
         Whether a station may stand on an upright leg.
-    hung : bool, default=False
+    across : bool, default=False
         Measure a device that cannot lie in line as it is drawn on the
         leg.
 
     Returns
     -------
     float
-        Length, or infinity if the element cannot lie in line with it,
-        inlet upstream.
+        Length, or infinity if the element cannot lie in line with it.
     """
     from pandid.stations import StationAssembly
 
@@ -733,10 +732,7 @@ def _length(element: Element, leg: Leg, upright: bool = False, hung: bool = Fals
     frame = _device_frame(element, (0.0, 0.0), leg)
     level = _level(leg)
     (ax, ay), (bx, by) = (port_point(element, frame, name) for name in ("inlet", "outlet"))
-    (start, end), axis = leg, 0 if level else 1
-    if not hung and (
-            abs((ay - by) if level else (ax - bx)) > 1.0
-            or ((bx, by)[axis] - (ax, ay)[axis]) * (end[axis] - start[axis]) < 0):
+    if not across and abs((ay - by) if level else (ax - bx)) > 1.0:
         return float("inf")
     return frame.w if level else frame.h
 
@@ -1177,8 +1173,7 @@ def _assign(run: MountedRun, legs: list[Leg], wanted: list[float],
     Single legs that hold the whole chain come first, level before
     upright, then nearest the wanted middle. The last way deals each
     element onto the first leg with room from the previous element's
-    on, else the roomiest it pipes along, else the longest level leg,
-    else the longest leg.
+    on, else the roomiest it pipes along, else the longest leg.
 
     Parameters
     ----------
@@ -1227,14 +1222,72 @@ def _assign(run: MountedRun, legs: list[Leg], wanted: list[float],
                        if used[index] + row[index] <= room[index]), None)
         if choice is None:
             usable = [index for index in range(cursor, len(legs)) if row[index] != float("inf")]
-            choice = max(usable or [max(range(len(legs)),
-                                        key=lambda i: (_level(legs[i]), path_length(legs[i])))],
+            choice = max(usable or [max(range(len(legs)), key=lambda i: path_length(legs[i]))],
                          key=lambda index: room[index] - used[index])
         if row[choice] != float("inf"):
             used[choice] += row[choice]
         assigned.append(choice)
         cursor = max(cursor, choice)
     return [*plans, assigned]
+
+
+def _against(element: Element, leg: Leg) -> bool:
+    """Return whether an upright leg flows down through a rising device.
+
+    Parameters
+    ----------
+    element : Unit or StationAssembly
+        Element to check.
+    leg : Leg
+        Leg it is set on.
+
+    Returns
+    -------
+    bool
+        True for a gravity-fixed device with its inlet downstream of its
+        outlet.
+    """
+    from pandid.stations import StationAssembly
+
+    if isinstance(element, StationAssembly) or not _upright(element) or _level(leg):
+        return False
+    frame = _device_frame(element, (0.0, 0.0), leg)
+    rise = port_point(element, frame, "outlet")[1] - port_point(element, frame, "inlet")[1]
+    return rise * (leg[1][1] - leg[0][1]) < 0
+
+
+def _hung(run: MountedRun, legs: list[Leg], assigned: list[int]) -> list[list[int]]:
+    """Return ways to hang a pipe's gravity-fixed devices from a level leg.
+
+    The devices take one level leg, longest first, and the elements
+    before and after them keep their leg or take that one, whichever
+    keeps the flow order.
+
+    Parameters
+    ----------
+    run : MountedRun
+        Furnished pipe.
+    legs : list[Leg]
+        Pipe legs in flow order.
+    assigned : list[int]
+        Leg index of each element.
+
+    Returns
+    -------
+    list[list[int]]
+        Plans, each giving every element's leg index; empty for a pipe
+        without such a device.
+    """
+    from pandid.stations import StationAssembly
+
+    fixed = [i for i, element in enumerate(run.elements)
+             if not isinstance(element, StationAssembly) and _upright(element)]
+    if not fixed:
+        return []
+    level = sorted((k for k, leg in enumerate(legs) if _level(leg)),
+                   key=lambda k: -path_length(legs[k]))
+    return [[min(a, k) if i < fixed[0] else max(a, k) if i > fixed[-1] else k
+             for i, a in enumerate(assigned)] for k in level]
 
 
 def _centres(wanted: list[float], lengths: list[float], size: float,
@@ -1425,6 +1478,25 @@ def _set_run(run: MountedRun, points: list[Point], obstacles: list[Unit],
     # The pipe's own end units keep only the leg margin.
     others = [unit for unit in obstacles if unit is not source and unit is not dest]
 
+    drawn = [unit_box(unit, unit.frame) for unit in obstacles if unit.frame is not None]
+
+    def over(placed: list[dict[Unit, Frame]]) -> bool:
+        """Return whether any proposed frame is drawn over a unit or another.
+
+        Parameters
+        ----------
+        placed : list[dict[Unit, Frame]]
+            Proposed frames of each element.
+
+        Returns
+        -------
+        bool
+            True if any overlaps a placed unit or another element.
+        """
+        boxes = [[unit_box(unit, frame) for unit, frame in frames.items()] for frames in placed]
+        return any(boxes_overlap(box, other, -_BODY_TOL) for k, mine in enumerate(boxes)
+                   for box in mine for other in [*drawn, *chain(*boxes[:k])])
+
     def attempt(assigned: list[int], strict: bool, room: tuple[float, float] = (ALONG, GAP),
                 side: int = 0) -> list[dict[Unit, Frame]] | None:
         """Return each element's frames on its assigned leg.
@@ -1454,13 +1526,15 @@ def _set_run(run: MountedRun, points: list[Point], obstacles: list[Unit],
             leg, size, level = legs[index], path_length(legs[index]), _level(legs[index])
             head, tail = _margins(index, len(legs))
             group = [i for i, a in enumerate(assigned) if a == index]
-            lengths = [min(_length(run.elements[i], leg, upright, len(group) > 1), size)
-                       for i in group]
+            lengths = [min(_length(run.elements[i], leg, upright, True), size) for i in group]
+            crosswise = [_length(run.elements[i], leg, upright) == float("inf") for i in group]
             if strict and sum(lengths) + ALONG * (len(group) - 1) + head + tail > size:
                 return None
-            centres = _centres([want[i] - starts[index] for i in group], lengths, size, head, tail)
+            # Centre a device alone across its leg.
+            centres = _centres([size / 2] if crosswise == [True] else
+                               [want[i] - starts[index] for i in group], lengths, size, head, tail)
             floor = 0.0
-            for i, length, centre in zip(group, lengths, centres):
+            for i, length, centre, across in zip(group, lengths, centres, crosswise):
                 fenced = [*mine, *(box for held, box in packages
                                    if not held.intersection(_members(run.elements[i])))]
                 low = max(length / 2 + head, floor + length / 2)
@@ -1470,6 +1544,11 @@ def _set_run(run: MountedRun, points: list[Point], obstacles: list[Unit],
                 # A station turned upright also keeps clear of the end units.
                 turned = element if isinstance(element, StationAssembly) and not level else None
                 ends = [unit_box(end, end.frame) for end in (source, dest)]
+                # A device across its leg keeps clear of the end units too, by
+                # the longer clearance all round.
+                aside = across and turned is None
+                near, clearance = (([*others, source, dest], (max(room), max(room))) if aside
+                                   else (others, room))
                 # Search the whole leg, nearest spot first.
                 reach = int(size / NUDGE_STEP) + 1
                 for step in sorted(range(-reach, reach + 1), key=abs):
@@ -1477,8 +1556,8 @@ def _set_run(run: MountedRun, points: list[Point], obstacles: list[Unit],
                     if step * side < 0 or not low - 1e-6 <= at <= high + 1e-6:
                         continue
                     chosen = next(((at, frames) for frames in _frames_at(element, at, leg)
-                                   if _clear(frames, others, level, fenced, pipes, (source, dest),
-                                             exit_gap, room)
+                                   if _clear(frames, near, level, fenced, pipes, (source, dest),
+                                             exit_gap, clearance)
                                    and not (side and _on_pipes(frames, pipes, leg))
                                    and (turned is None or not any(
                                        boxes_overlap(box, end, GAP)
@@ -1497,13 +1576,18 @@ def _set_run(run: MountedRun, points: list[Point], obstacles: list[Unit],
         return placed
 
     plans = _assign(run, legs, want, upright)
-    placed = next((p for p in (attempt(plan, True) for plan in plans) if p is not None), None)
-    roomy = placed is not None
-    if placed is None:
-        placed = attempt(plans[0], False) or []
-        drawn = [unit_box(unit, unit.frame) for unit in obstacles if unit.frame is not None]
-        if spread and any(boxes_overlap(unit_box(unit, frame), box, -_BODY_TOL)
-                          for frames in placed for unit, frame in frames.items() for box in drawn):
+    chosen = next(((plan, p) for plan in plans if (p := attempt(plan, True)) is not None), None)
+    roomy = chosen is not None
+    plan, placed = chosen or (plans[0], attempt(plans[0], False) or [])
+    hung = _hung(run, legs, plan)
+    if hung and (over(placed) or any(_against(element, legs[k])
+                                     for element, k in zip(run.elements, plan))):
+        ways = [p for way in hung if (p := attempt(way, True)) is not None]
+        if not ways and over(placed):
+            ways = [p for way in hung if (p := attempt(way, False)) is not None and not over(p)]
+        placed = next(iter(ways), placed)
+    if not roomy:
+        if spread and over(placed):
             placed = next((p for p in (attempt(plan, True, (GAP, GAP), spread) for plan in plans)
                            if p is not None), placed)
     for frames in placed:

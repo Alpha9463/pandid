@@ -200,6 +200,7 @@ These are removed in 0.4.0.
 
 - A foot valve on a line that falls from a tank stands on a rise of its own ahead
   of the pump, where the lines into and out of it were drawn on top of each other.
+  One feeding a pump with its suction underneath no longer overlaps the pump.
 - `validate()` reports two runs drawn exactly on top of each other as
   `lines-crowded`, naming the nozzles each line joins.
 - A loop with a `draw_as_recycle` line is always cut at that line, whatever order
