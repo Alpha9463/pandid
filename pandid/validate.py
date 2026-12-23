@@ -835,7 +835,7 @@ def model_issues(fs: "Flowsheet", *, tabulates: bool = True,
     from pandid.portgeom import pinned_x, pinned_y, resolve_size
     from pandid.render.svg import LABEL_POSITIONS
     from pandid.render.symbols import default_registry
-    from pandid.units import Instrument
+    from pandid.units import Instrument, _closer
 
     errors: list[Issue] = []
     warnings: list[Issue] = []
@@ -1040,7 +1040,8 @@ def model_issues(fs: "Flowsheet", *, tabulates: bool = True,
             ):
                 continue
             members.sort(key=lambda member: int(member.rpartition("_")[2]))
-            loose = [m for m in members if u.ports[m].stream is None]
+            loose = [m for m in members
+                     if u.ports[m].stream is None and _closer(u.ports[m]) is None]
             if not loose:
                 continue
             n, piped = len(members), len(members) - len(loose)
@@ -1380,7 +1381,7 @@ def geometry_issues(fs: "Flowsheet", *, arrows: bool = True,
                                        MIN_NOZZLE_PITCH, default_registry,
                                        label_span, wears_arrowhead)
     from pandid.streams import SIGNAL_KINDS, Stream
-    from pandid.units import Block
+    from pandid.units import Block, _seated
 
     errors: list[Issue] = []
     warnings: list[Issue] = []
@@ -1551,7 +1552,8 @@ def geometry_issues(fs: "Flowsheet", *, arrows: bool = True,
         # Hard: overlapping unit bodies, with the call that moves one.
         for i in range(len(boxes)):
             for j in range(i + 1, len(boxes)):
-                if boxes_overlap(boxes[i][1], boxes[j][1], -_BODY_TOL):
+                if (boxes_overlap(boxes[i][1], boxes[j][1], -_BODY_TOL)
+                        and not _seated(boxes[i][0], boxes[j][0])):
                     a, b = boxes[i][0], boxes[j][0]
                     errors.append(Issue("error", "unit-overlap",
                                         f"{a.name} and {b.name} overlap. {_overlap_cure(a, b)}"))

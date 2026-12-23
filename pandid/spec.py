@@ -750,7 +750,8 @@ for _name, _cls in _CLASSES.items():
     for _key in _cls.__dict__.get("COMPOSITION", {}):
         _KIND_COMPOSITION[_key] = tuple(sorted((*_KIND_COMPOSITION.get(_key, ()), _name)))
 # Every class-specific key a unit entry may carry beyond _UNIT_KEYS.
-_KIND_KEYS = {**_KIND_OWNERS, **_KIND_ORDER, **_KIND_COMPOSITION}
+# The end an end fitting closes, as [unit, port].
+_KIND_KEYS = {**_KIND_OWNERS, **_KIND_ORDER, **_KIND_COMPOSITION, "on": ("EndFitting",)}
 
 
 def from_dict(spec: Mapping[str, Any]) -> Flowsheet:
@@ -1297,8 +1298,9 @@ def _read_common(fs: Flowsheet, unit: Unit, data: Mapping[str, Any], where: str)
         unit.label_pos = _text(data["label_pos"], f"{where}.label_pos")
     if "new_line_number" in data:
         unit.new_line_number = _flag(data["new_line_number"], f"{where}.new_line_number")
+    on = _read_endpoint(fs, data["on"], f"{where}.on") if "on" in data else None
     with _blame(where):
-        fs.add(unit)
+        fs.add(unit, on=on)
     if "pin" in data:
         _read_pin(unit, data["pin"], f"{where}.pin")
     if "port_faces" in data:
@@ -3227,6 +3229,8 @@ def _write_unit(unit: Unit) -> dict[str, Any]:
     elif isinstance(unit, _Boundary):
         if unit.header:
             entry["header"] = True
+    elif isinstance(unit, unit_types.EndFitting) and unit.on is not None:
+        entry["on"] = [unit.on.owner.name, unit.on.name]
     return _write_placement(unit, entry)
 
 

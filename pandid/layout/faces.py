@@ -124,7 +124,7 @@ def _movable(unit: "Unit", frame) -> tuple[list[str], set[str], dict[str, list[s
 
     live = [name for name, port in unit.ports.items() if port.stream is not None]
     fixed = {*unit._port_faces, *getattr(unit, "_stated", ()),
-             *(port for port, _ in pin_intent(unit).values())}
+             *(port for port, _ in pin_intent(unit).values() if port is not None)}
     menus = {name: menu for name in live if name not in fixed
              and len(menu := port_faces(unit, name, frame)) > 1}
     return live, fixed, menus

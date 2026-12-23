@@ -205,6 +205,7 @@ def test_the_equipment_list_has_one_row_per_scheduled_unit():
 #: and functions.
 _NOT_EQUIPMENT = {
     "block",
+    "end_fitting",
     "feed",
     "fitting",
     "funnel",

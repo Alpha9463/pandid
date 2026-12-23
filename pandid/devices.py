@@ -14,6 +14,7 @@ from pandid.units import (
     Conveyor,
     Crusher,
     Dryer,
+    EndFitting,
     Evaporator,
     Feeder,
     Filter,
@@ -125,6 +126,10 @@ __all__ = [
     "PaddleSpacer",
     "SteamTrap",
     "FlowElement",
+    "BlindFlange",
+    "Cap",
+    "Plug",
+    "HoseConnection",
     "StirredTankReactor",
     "JacketedReactor",
     "GasHolder",
@@ -1763,6 +1768,64 @@ class FlowElement(Fitting):
 
     inlet: Port
     outlet: Port
+
+
+class BlindFlange(EndFitting):
+    """Blind flange: a flange bolted shut on a nozzle or a line's end.
+
+    ISO 10628-2 item 24.22. Put it on the end it closes:
+    ``fs.add(BlindFlange(), on=vessel.in_2)``.
+
+    Parameters are those of :class:`~pandid.units.EndFitting`.
+    """
+
+    VARIANTS = ("default", "blind_flange")
+    VARIANT_ALIASES = {"default": "blind_flange"}
+
+    inlet: Port
+
+
+class Cap(EndFitting):
+    """Cap: a pipe end closed by a cap.
+
+    ISO 10628-2 item 24.24. Put it on the end it closes:
+    ``fs.add(Cap(), on=valve.outlet)``.
+
+    Parameters are those of :class:`~pandid.units.EndFitting`.
+    """
+
+    VARIANTS = ("default", "cap")
+    VARIANT_ALIASES = {"default": "cap"}
+
+    inlet: Port
+
+
+class Plug(EndFitting):
+    """Plug: a threaded plug in a nozzle or a valve's outlet.
+
+    Put it on the end it closes: ``fs.add(Plug(), on=drain.outlet)``.
+
+    Parameters are those of :class:`~pandid.units.EndFitting`.
+    """
+
+    VARIANTS = ("default", "plug")
+    VARIANT_ALIASES = {"default": "plug"}
+
+    inlet: Port
+
+
+class HoseConnection(EndFitting):
+    """Hose connection: a coupling at a line's end that a hose is joined to.
+
+    Put it on the line's end: ``fs.add(HoseConnection(), on=valve.outlet)``.
+
+    Parameters are those of :class:`~pandid.units.EndFitting`.
+    """
+
+    VARIANTS = ("default", "hose_connection")
+    VARIANT_ALIASES = {"default": "hose_connection"}
+
+    inlet: Port
 
 
 class StirredTankReactor(Reactor):

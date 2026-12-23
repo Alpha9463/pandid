@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, NamedTuple
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
 
+    from pandid.geometry import Frame
+    from pandid.ports import Port
     from pandid.units import Unit, _Families
 
 
@@ -966,6 +968,39 @@ def port_point(unit: "Unit", frame, port_name: str) -> tuple[float, float]:
         If the chosen face cannot be reached under the placement.
     """
     return resolve_port(unit, frame, port_name).point
+
+
+#: Turn that points a fitting drawn west to east out of each face.
+_OUT_OF = {"E": 0, "S": 90, "W": 180, "N": 270}
+
+
+def seated_frame(unit: "Unit", port: "Port", host) -> "Frame":
+    """Return the frame that draws a unit on a port, reaching out of it.
+
+    The unit's ``inlet`` lands on the port's point, and the unit is
+    turned to reach out of the port's face.
+
+    Parameters
+    ----------
+    unit : Unit
+        Unit drawn west to east from its ``inlet``.
+    port : Port
+        Port it sits on.
+    host : Frame
+        Placement of the port's unit.
+
+    Returns
+    -------
+    Frame
+        The unit's frame.
+    """
+    from pandid.geometry import Frame
+
+    (px, py), _, face = resolve_port(port.owner, host, port.name)
+    turn = _OUT_OF[face]
+    w, h = resolve_size(unit, Frame(x=0.0, y=0.0, w=0.0, h=0.0, orientation=turn))
+    ix, iy = port_point(unit, Frame(x=0.0, y=0.0, w=w, h=h, orientation=turn), "inlet")
+    return Frame(x=px - ix, y=py - iy, w=w, h=h, orientation=turn)
 
 
 def port_anchor(unit: "Unit", frame, port_name: str) -> tuple[float, float, str]:

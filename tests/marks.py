@@ -34,7 +34,7 @@ def drawio_ink(unit) -> list:
     sym = default_registry.for_unit(unit)
     fs = Flowsheet("ink")
     fs.add(unit)
-    cell = next(c for c in _model(fs, check=False).iter("mxCell") if c.get("value") == unit.name)
+    cell = next(c for c in _model(fs, check=False).iter("mxCell") if c.get("id") == "u0")
     shape = _style(cell).get("shape", "")
     stencil = _inline_stencil(shape)
     if stencil is not None:

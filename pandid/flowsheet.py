@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from pandid.package import Package
     from pandid.ports import Port
     from pandid.stations import ValveStation
-    from pandid.units import Instrument, Unit
+    from pandid.units import EndFitting, Instrument, Unit
 
 _ENERGY_ROLES = {"energy", "utility"}
 
@@ -558,6 +558,7 @@ def _check_shaft(src: "Port", dst: "Port", kind: str) -> None:
 
 # Lets add() return the subclass it was given.
 _UnitT = TypeVar("_UnitT", bound="Unit")
+_EndT = TypeVar("_EndT", bound="EndFitting")
 
 
 def _whole_number(value: Any, name: str) -> int:
@@ -1068,21 +1069,23 @@ class Flowsheet:
         self.annotations.append(annotation)
         return annotation
 
-    def add(self, unit: _UnitT, *, on: Stream | None = None,
+    def add(self, unit: _UnitT, *, on: "Stream | Port | None" = None,
             at: float | None = None) -> _UnitT:
-        """Add a unit to the sheet, optionally in a line.
+        """Add a unit to the sheet, optionally in a line or on its end.
 
         Tags must be unique, except for interlock or logic squares,
-        utility header flags and tees, which may repeat under a unique
-        name such as ``I-1 (2)``. With ``on``, a valve, reducer or
-        fitting goes in that line in flow order.
+        utility header flags, tees and end fittings, which may repeat
+        under a unique name such as ``I-1 (2)``. With a line as ``on``,
+        a valve, reducer or fitting goes in that line in flow order.
+        With a free port as ``on``, an end fitting closes it.
 
         Parameters
         ----------
         unit : Unit
             Unit to add.
-        on : Stream or None, optional
-            Material line from :meth:`connect` to put the unit in.
+        on : Stream, Port or None, optional
+            Material line from :meth:`connect` to put the unit in, or a
+            free nozzle or line end for an end fitting to close.
         at : float or None, optional
             Position on that line, a fraction strictly between 0 and 1.
 
@@ -1095,15 +1098,54 @@ class Flowsheet:
         ------
         ValueError
             If the unit is already on a sheet, its name is taken by a
-            unit it may not repeat, ``at`` is given without ``on``, or
-            the unit cannot go in that line.
+            unit it may not repeat, ``at`` is given without a line as
+            ``on``, the unit cannot go in that line, or it cannot close
+            that port.
         """
+        from pandid.ports import Port
+        from pandid.units import EndFitting
+
+        if isinstance(unit, EndFitting) and on is not None:
+            if not isinstance(on, Port):
+                raise ValueError(
+                    f"{unit.name}: an end fitting closes a free nozzle or line end, not a "
+                    f"line. Give the port it closes, as on=valve.outlet")
+            if at is not None:
+                raise ValueError(f"{unit.name}: at= is a position on a line, and "
+                                 f"on={on.owner.name}.{on.name} is a nozzle")
+            return self._close(unit, on)
+        if isinstance(on, Port):
+            raise ValueError(
+                f"{unit.name}: on={on.owner.name}.{on.name} closes a free nozzle with an "
+                f"end fitting: BlindFlange, Cap, Plug or HoseConnection. To pipe "
+                f"{unit.name} to {on.owner.name}.{on.name}, connect them")
         if on is not None:
             from pandid.inline import insert_device
 
             return insert_device(self, on, unit, at=at)
         if at is not None:
             raise ValueError(f"{unit.name}: at= is a position on the line given by on=")
+        return self._append(unit)
+
+    def _append(self, unit: _UnitT) -> _UnitT:
+        """Put a unit on the sheet, naming a repeat ``<tag> (n)``.
+
+        Parameters
+        ----------
+        unit : Unit
+            Unit to add.
+
+        Returns
+        -------
+        Unit
+            The same unit.
+
+        Raises
+        ------
+        ValueError
+            If the unit is already on a sheet, or its name is taken by
+            a unit it may not repeat.
+        """
         clash = self._refuse_unaddable(unit)
         if clash is not None:
             # Name a repeat "<tag> (n)" from its tag, or a tee from its name.
@@ -1116,6 +1158,44 @@ class Flowsheet:
         unit.flowsheet = self
         self.units.append(unit)
         self._invalidate_layout()
+        return unit
+
+    def _close(self, unit: _EndT, port: "Port") -> _EndT:
+        """Add an end fitting closing a free port.
+
+        Parameters
+        ----------
+        unit : EndFitting
+            End fitting, not yet on a sheet.
+        port : Port
+            Free process nozzle or line end on this sheet.
+
+        Returns
+        -------
+        EndFitting
+            The same fitting.
+
+        Raises
+        ------
+        ValueError
+            If the port is not a free pipe end on this sheet, or the
+            fitting cannot join the sheet.
+        """
+        from pandid.units import _closer
+
+        where = f"{port.owner.name}.{port.name}"
+        self._refuse_foreign("on", port)
+        closer = _closer(port)
+        if closer is not None:
+            raise ValueError(f"{unit.name}: {closer.name} already closes {where}")
+        if port.stream is not None:
+            raise ValueError(f"{unit.name}: {where} already carries a line, so it has "
+                             f"no free end to close")
+        if port.role == "signal" or port.role == "energy" or port.role in SHAFT_ROLES:
+            raise ValueError(f"{unit.name}: {where} is a {port.role} connection; an end "
+                             f"fitting closes a pipe")
+        self._append(unit)
+        unit.on = port
         return unit
 
     def _refuse_unaddable(self, unit: "Unit") -> "Unit | None":
@@ -2305,6 +2385,16 @@ class Flowsheet:
                 )
         kind = kind if stated else _inferred_kind(src, dst)
         _check_signal_pairing(src, dst, kind)
+        from pandid.units import _closer
+
+        for port in (src, dst):
+            closer = _closer(port)
+            if closer is not None:
+                closes = "" if closer.on is None else (
+                    f": {closer.name} closes {closer.on.owner.name}.{closer.on.name}")
+                raise ValueError(
+                    f"port {port.owner.name}.{port.name} takes no line{closes}. An end "
+                    f"fitting is put on the end it closes: fs.add(Cap(), on=valve.outlet)")
         # Refuse a connected port unless its pool has another.
         for port in (src, dst):
             if port.stream is not None and not port.owner.has_another_port(port):

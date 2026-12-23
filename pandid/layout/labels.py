@@ -13,7 +13,7 @@ LABEL_SIDES = ("top", "bottom", "right", "left")
 
 
 def free_label_sides(u) -> list[str]:
-    """Return a placed unit's sides that no connected nozzle uses.
+    """Return a placed unit's sides that no connected or closed nozzle uses.
 
     Parameters
     ----------
@@ -26,12 +26,13 @@ def free_label_sides(u) -> list[str]:
         Free sides, in :data:`LABEL_SIDES` order.
     """
     from pandid.portgeom import port_anchor
+    from pandid.units import _closer
 
     if u.frame is None:
         return []
     occupied = set()
     for name, port in u.ports.items():
-        if port.stream is None:
+        if port.stream is None and _closer(port) is None:
             continue
         _, _, d = port_anchor(u, u.frame, name)
         occupied.add(d)

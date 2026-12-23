@@ -91,6 +91,8 @@ Traps:
 - line.mark("battery limit", at=0.5, before="ISBL", after="OSBL") marks a
   point of a line; also "limit of supply", "tie-in" (number=) and
   "spec break" (before= and after= piping classes).
+- An end fitting closes a free nozzle or line end, given as on=:
+  fs.add(BlindFlange(), on=vessel.vent); also Cap, Plug and HoseConnection.
 - connect(..., tracing="steam", insulated=True, jacketed=True) draws a
   pipe traced, insulated or jacketed; insulation= is only the line
   number's code.
