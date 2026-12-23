@@ -344,6 +344,7 @@ def place_equipment(fs: Flowsheet, units: list[Unit], links: list[Link],
     _heights(fs, layers, segs, pkg, {}, rises, False)
     ypins = {n: pinned_y(u) - n.dy[u] for n in nodes for u in n.members
              if u._pin is not None and u._pin.y is not None}
+    fs._held = False
     if ypins:
         # Start from the drawing without y pins, then move what they move.
         moves = {n: fs._unpinned[u] - slot(u).h / 2 - n.dy[u] - n.y for n in nodes
@@ -364,6 +365,7 @@ def place_equipment(fs: Flowsheet, units: list[Unit], links: list[Link],
         off = [abs(y - n.y) for n, y in ypins.items()]
         hold = not fs._afresh and not (1 < len(off) >= len(nodes) / 3 and min(off) > 1.0)
         if max(off) > 1e-6:
+            fs._held = hold
             if hold:
                 _pin_order(layers, pkg, ypins)
                 _rank(layers)

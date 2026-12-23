@@ -903,9 +903,10 @@ class Flowsheet:
         self._step_near = False
         # Height of each unit's centre as route() drew the sheet without
         # its y pins, until the sheet is edited, and whether layout levels
-        # every pipe afresh with the pins instead of starting from it.
+        # every pipe afresh with the pins instead of starting from it, and
+        # whether the last layout moved units from it.
         self._unpinned: dict[Unit, float] = {}
-        self._afresh = False
+        self._afresh = self._held = False
         self.unplaced_instruments: list = []
         # Whether cached frames and routes are stale.
         self._layout_stale = False
@@ -2811,9 +2812,10 @@ class Flowsheet:
         is first drawn without those pins. That drawing is kept if it
         meets them, moved by up to a pixel to do so; otherwise the layout
         starts from it and moves the pinned units, and others only as far
-        as they need. Where that draws a valve or other pipe furniture over
-        a unit, the sheet is levelled afresh with the pins, and that is
-        kept if it draws fewer units over each other.
+        as they need. Where that draws a unit, line or tap line over a
+        unit, two lines on one run or too close together, or a line by a
+        fallback route, the sheet is levelled afresh with the pins, and
+        that is kept if it draws fewer of them.
 
         Attached instruments are placed and the sheet re-routed until
         neither moves, up to
@@ -3142,14 +3144,10 @@ class Flowsheet:
                     self._main = mains
                 else:
                     self._put_drawing(mains)
-            if tries and self._furniture_over:
-                self._furniture_apart_if_better(router)
-            if tries and self._furniture_over and self._unpinned:
-                self._level_afresh_if_apart(router)
-            if tries and self._auto_laid:
-                self._keep_on_sheet(router or DefaultRouter())
             if tries:
-                self._move_taps(router or DefaultRouter())
+                self._finish_drawing(router)
+            if tries and self._held:
+                self._level_afresh_if_better(router)
             if tries and self._auto_laid:
                 self._close_bands()
             if last is not None and not _beats(measured(), last[2]):
@@ -3165,9 +3163,29 @@ class Flowsheet:
                 self._stated_then = self._stated()
         return True
 
-    def _level_afresh_if_apart(self, router=None) -> None:
-        """Draw the sheet again with every pipe levelled afresh with the
-        ``y`` pins, and keep that if it draws fewer units over each other.
+    def _finish_drawing(self, router=None) -> None:
+        """Move furniture off units, the drawing onto the sheet and misread
+        taps to clear spots.
+
+        Parameters
+        ----------
+        router : object or None, optional
+            Router with ``route(fs)``; ``None`` uses the default.
+        """
+        from pandid.routing import DefaultRouter
+
+        if self._furniture_over:
+            self._furniture_apart_if_better(router)
+        if self._auto_laid:
+            self._keep_on_sheet(router or DefaultRouter())
+        self._move_taps(router or DefaultRouter())
+
+    def _level_afresh_if_better(self, router=None) -> None:
+        """Where a unit, line or tap line is drawn over a unit, a line has
+        a fallback route or two lines share a run or crowd each other, draw
+        the sheet again with every pipe levelled afresh with the ``y``
+        pins, and keep that if it draws fewer units over each other, or as
+        many and fewer of the rest.
 
         Parameters
         ----------
@@ -3176,18 +3194,34 @@ class Flowsheet:
         """
         from pandid.routing.lanes import _score
 
-        drawn, over = self._drawing(), _score(self)[0]["unit-overlap"]
+        def faults() -> tuple[int, int]:
+            """Count what is drawn over a unit or not clear of a line.
+
+            Returns
+            -------
+            tuple[int, int]
+                Units over units, then all else.
+            """
+            flaws = _score(self)[0]
+            return flaws["unit-overlap"], sum(flaws[code] for code in (
+                "line-through-unit", "tap-through-unit", "fallback", "blocked-exit",
+                "line-on-line", "lines-crowded", "route-along-unit"))
+
+        held = faults()
+        if not any(held):
+            return
+        drawn, main = self._drawing(), self._main
         self._afresh = self._layout_stale = True
         try:
             self._route_drawing(router)
-            if self._furniture_over:
-                self._furniture_apart_if_better(router)
-            apart = _score(self)[0]["unit-overlap"] < over
+            self._finish_drawing(router)
+            better = faults() < held
         except Exception:
-            apart = False
-        if not apart:
+            better = False
+        if not better:
             self._afresh = False
             self._put_drawing(drawn)
+            self._main = main
 
     def _furniture_apart_if_better(self, router=None) -> None:
         """Draw the sheet again with pipe furniture drawn over a unit moved

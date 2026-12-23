@@ -9,9 +9,11 @@ from collections.abc import Callable
 import pytest
 
 from _layout_cases import build as build_biodiesel, build_unpinned
+from _render_cases import _script
 from pandid import Block, Feed, Flowsheet, GravitySeparator, Product, Reactor
 from pandid import devices as D, units as U
 from _quality import measure_final
+from pandid.layout.control import _flaws
 from pandid.portgeom import port_point, resolve_port
 from pandid.geometry import Frame, Route
 from pandid.streams import Stream
@@ -727,23 +729,47 @@ def test_two_parallel_trains_can_be_swapped_by_y_pins() -> None:
     assert {u.name: u.frame.y for u in fs.units if u.frame and u.name in swap} == swap
 
 
-def _cooler_sheet() -> Flowsheet:
-    """Build a pumped feed through a water-cooled exchanger."""
-    fs = Flowsheet("Cooler")
-    feed, water = fs.add(Feed("Feed")), fs.add(Feed("CWS"))
-    pump = fs.add(U.Pump("P-1"))
-    cooler = fs.add(D.ShellAndTubeExchanger("E-1"))
-    product, warm = fs.add(Product("Product")), fs.add(Product("CWR"))
-    fs.connect(feed.outlet, pump.suction)
-    fs.connect(pump.discharge, cooler.tube_in)
-    fs.connect(cooler.tube_out, product.inlet)
-    fs.connect(water.outlet, cooler.shell_in)
-    fs.connect(cooler.shell_out, warm.inlet)
+def test_a_moved_feed_leaves_the_heights_of_units_drawn_close_together() -> None:
+    build = _script("auto_sheets").simple_cooler
+    before = _drawn(build, {})
+    after = _drawn(build, {"Feed": before["Feed"].y + 30.0})
+    assert [name for name, frame in before.items() if after[name].y != frame.y] == ["Feed"]
+
+
+def _exchanger_pair(loops: bool) -> Flowsheet:
+    """Build two valved exchangers in parallel, each with a flow loop if asked."""
+    fs = Flowsheet("Exchanger pair")
+    feed, tank = fs.add(Feed("Feed")), fs.add(U.Tank("TK-1"))
+    split, header = fs.add(U.Splitter("SP")), fs.add(U.Mixer("MX"))
+    fs.connect(feed.outlet, tank.inlet)
+    fs.connect(tank.outlet, split.inlet)
+    for i, name in enumerate(("E-A", "E-B")):
+        exchanger = fs.add(D.ShellAndTubeExchanger(name))
+        inlet = fs.connect(split.outlets[i], exchanger.tube_in)
+        outlet = fs.connect(exchanger.tube_out, header.inlets[i])
+        fs.add(U.Valve(f"HV-{i}1", variant="gate"), on=inlet)
+        fs.add(D.CheckValve(f"NRV-{i}2"), on=outlet)
+        fs.add(U.Valve(f"HV-{i}3", variant="gate"), on=outlet)
+        if loops:
+            valve = fs.add(D.ControlValve(f"FV-{i}"), on=outlet)
+            fs.add_control_loop("F", 200 + i, measuring=outlet, acting_on=valve)
+    fs.connect(header.outlet, fs.add(Product("Product")).inlet)
     return fs
 
 
-def test_a_unit_moved_up_keeps_a_neighbour_drawn_close_above_it() -> None:
-    before = _drawn(_cooler_sheet, {})
-    after = _drawn(_cooler_sheet, {"P-1": before["P-1"].y - 60.0})
-    assert before["CWS"].y < before["E-1"].y
-    assert 0.0 <= after["CWS"].y < after["E-1"].y
+@pytest.mark.parametrize("loops", [False, True])
+def test_two_swapped_trains_draw_no_line_through_a_valve(loops: bool) -> None:
+    before = _drawn(lambda: _exchanger_pair(loops), {})
+    fs = _exchanger_pair(loops)
+    swap = {"E-A": before["E-B"].y, "E-B": before["E-A"].y}
+    for unit in fs.units:
+        if unit.name in swap:
+            unit.pin(y=swap[unit.name])
+    fs.route()
+    flaws = _flaws(fs)
+    assert (flaws["unit-overlap"], flaws["line-through-unit"], flaws["tap-through-unit"]) == (
+        0,
+        0,
+        0,
+    )
+    assert not [s.name for s in fs.streams if s.route is None or s.route.used_fallback]
