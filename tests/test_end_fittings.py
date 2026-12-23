@@ -260,6 +260,16 @@ def test_an_unfaced_balloon_takes_no_closed_face():
     assert _free_face(vessel) == "E"
 
 
+def test_an_off_centre_closed_nozzle_leaves_its_face_free():
+    """Check a capped relief beside the top's middle leaves the top free for a balloon."""
+    fs, vessel = _vessel_sheet()
+    fs.add(Cap(), on=vessel.relief)
+    fs.add_instrument("PI", 1, sensing=vessel)
+    fs.route()
+    assert _free_face(vessel) == "N"
+    assert fs.validate(diagram="p&id") == []
+
+
 def test_a_closed_nozzle_keeps_its_escape_clear():
     """Check balloons keep off a closed nozzle as off a connected one."""
     fs, vessel = _vessel_sheet()

@@ -413,8 +413,8 @@ def _free_face(host: "Unit") -> str:
     """Return the face an unfaced balloon hangs from.
 
     This is E, unless a line leaves E; then it is the first of N, S
-    and W that no line leaves and that has a process nozzle at its
-    middle.
+    and W that no line leaves, that has a process nozzle at its middle,
+    and whose middle no end fitting closes.
 
     Parameters
     ----------
@@ -430,13 +430,14 @@ def _free_face(host: "Unit") -> str:
     from pandid.units import _closer
 
     at = {name: resolve_port(host, host.frame, name) for name in host.ports}
-    used = {at[name].face for name, port in host.ports.items()
-            if port.stream is not None or _closer(port) is not None}
+    used = {at[name].face for name, port in host.ports.items() if port.stream is not None}
     process = [at[name].point for name, port in host.ports.items()
                if port.role != "signal" and port.role not in SHAFT_ROLES]
+    closed = [at[name].point for name, port in host.ports.items() if _closer(port) is not None]
     for face in "NSW" if "E" in used else "":
         middle = face_point(host, host.frame, face)[0]
-        if face not in used and any(math.dist(point, middle) < 0.5 for point in process):
+        if (face not in used and any(math.dist(point, middle) < 0.5 for point in process)
+                and not any(math.dist(point, middle) < 0.5 for point in closed)):
             return face
     return "E"
 
