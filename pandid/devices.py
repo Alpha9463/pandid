@@ -130,6 +130,7 @@ __all__ = [
     "Cap",
     "Plug",
     "HoseConnection",
+    "SamplePoint",
     "StirredTankReactor",
     "JacketedReactor",
     "GasHolder",
@@ -1824,6 +1825,20 @@ class HoseConnection(EndFitting):
 
     VARIANTS = ("default", "hose_connection")
     VARIANT_ALIASES = {"default": "hose_connection"}
+
+    inlet: Port
+
+
+class SamplePoint(EndFitting):
+    """Sample point: the open end a sample is drawn off at.
+
+    Put it on the end of the sample line: ``fs.add(SamplePoint(), on=valve.outlet)``.
+
+    Parameters are those of :class:`~pandid.units.EndFitting`.
+    """
+
+    VARIANTS = ("default", "sample_point")
+    VARIANT_ALIASES = {"default": "sample_point"}
 
     inlet: Port
 

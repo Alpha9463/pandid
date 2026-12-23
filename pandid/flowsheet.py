@@ -1110,13 +1110,15 @@ class Flowsheet:
 
         if isinstance(unit, EndFitting) and on is not None:
             if not isinstance(on, Port):
-                from pandid.units import Unit
+                from pandid.units import Unit, _closer
 
-                given, example = ((f"but {on.name} is a unit", f"{on.name}.{next((n for n, p in on.ports.items() if p.stream is None), 'outlet')}")
-                                  if isinstance(on, Unit) else ("not a line", "valve.outlet"))
+                given = f"but {on.name} is a unit" if isinstance(on, Unit) else "not a line"
+                free = [f"{on.name}.{n}" for n, p in on.ports.items() if p.stream is None
+                        and _closer(p) is None and p.role not in ("signal", "energy")
+                        and p.role not in SHAFT_ROLES] if isinstance(on, Unit) else []
                 raise ValueError(
                     f"{unit.name}: an end fitting closes a free nozzle or line end, "
-                    f"{given}. Give the port it closes, as on={example}")
+                    f"{given}. Give the port it closes, as on={(free or ['valve.outlet'])[0]}")
             if at is not None:
                 raise ValueError(f"{unit.name}: at= is a position on a line, and "
                                  f"on={on.owner.name}.{on.name} is a nozzle")
@@ -1251,7 +1253,8 @@ class Flowsheet:
                 f"and share a tag for that reason, but the balloon has to be asked "
                 f"for from the element: fs.add_balloon(fe303), not a second "
                 f"Instrument carrying the same letters. "
-                f"A Tee repeats against another Tee, having no tag to clash with, "
+                f"A Tee repeats against another Tee, and an end fitting given no "
+                f"name against another such, having no tag to clash with, "
                 f"but the name is still what a stream and a spec entry reach it by, "
                 f"so it may not take one that already means something else."
             )
