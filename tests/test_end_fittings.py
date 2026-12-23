@@ -1,4 +1,4 @@
-"""Check the end fittings: blind flange, cap, plug and hose connection."""
+"""Check the end fittings: blind flange, cap, plug, hose connection and sample point."""
 
 import pytest
 from marks import assert_inked, off_ink
@@ -16,6 +16,8 @@ from pandid import (
     Product,
     Pump,
     Reactor,
+    SamplePoint,
+    ShellAndTubeExchanger,
     Tank,
     Tee,
     Valve,
@@ -49,7 +51,26 @@ ROWS = [
         (16.25, 12.5),
         [(0, 6.25), (5, 6.25), (10, 6.25), (16.25, 0), (10, 0), (10, 3), (10, 12.5), (16.25, 12.5)],
     ),
+    (
+        SamplePoint,
+        "sample_point",
+        (23.0, 15.0),
+        [
+            (0, 7.5),
+            (5, 7.5),
+            (10, 7.5),
+            (10, 0),
+            (10, 4),
+            (10, 15),
+            (23, 7.5),
+            (16.5, 3.75),
+            (16.5, 11.25),
+        ],
+    ),
 ]
+
+#: Every end fitting class.
+ALL = [BlindFlange, Cap, Plug, HoseConnection, SamplePoint]
 
 
 def _vessel_sheet() -> tuple[Flowsheet, Vessel]:
@@ -113,7 +134,7 @@ def test_the_flange_faces_stand_apart_and_the_cap_has_one():
 
 
 @pytest.mark.parametrize("port", ["vent", "drain", "relief"])
-@pytest.mark.parametrize("cls", [BlindFlange, Cap, Plug, HoseConnection])
+@pytest.mark.parametrize("cls", ALL)
 def test_an_end_fitting_closes_a_free_nozzle(cls, port: str):
     """Check a fitting sits on a vessel nozzle, its neck on the nozzle, reaching out."""
     fs, vessel = _vessel_sheet()
@@ -123,7 +144,7 @@ def test_an_end_fitting_closes_a_free_nozzle(cls, port: str):
     assert fs.validate(diagram="p&id") == []
 
 
-@pytest.mark.parametrize("cls", [BlindFlange, Cap, Plug, HoseConnection])
+@pytest.mark.parametrize("cls", ALL)
 def test_an_end_fitting_closes_a_line_end(cls):
     """Check a fitting sits on the free outlet of a drain valve."""
     fs, valve = _drain_sheet()
@@ -442,3 +463,36 @@ def _seats(seat: bool) -> list[tuple[str, float, float]]:
 def test_a_seated_fitting_takes_no_place_in_the_layout():
     """Check seating fittings moves no unit of the sheet."""
     assert _seats(True) == _seats(False)
+
+
+def test_a_sample_points_triangle_points_away_from_the_line():
+    """Check a sample point on a line coming down draws its apex below its base."""
+    fs, valve = _drain_sheet()
+    valve.pin(orientation=90)
+    point = fs.add(SamplePoint(), on=valve.outlet)
+    fs.route()
+    assert point.frame is not None and point.frame.orientation == 90
+    _assert_seated(point, valve, "outlet")
+
+
+def test_a_sampling_station_draws_a_cooled_sample_to_its_point():
+    """Check a sample taken off a line through a tee and a coil cooler draws clean."""
+    fs = Flowsheet("Sampling")
+    tee = fs.add(Tee())
+    fs.connect(fs.add(Feed("Feed")).outlet, tee.inlet)
+    fs.connect(tee.outlet, fs.add(Product("Product")).inlet)
+    root = fs.add(Valve("HV-101"))
+    fs.connect(tee.branch, root.inlet)
+    cooler = fs.add(
+        ShellAndTubeExchanger("SC-101", variant="coil_tube", description="Sample cooler")
+    )
+    fs.connect(root.outlet, cooler.tube_in)
+    fs.connect(fs.add(Feed("CWS")).outlet, cooler.shell_in)
+    fs.connect(cooler.shell_out, fs.add(Product("CWR")).inlet)
+    outlet = fs.add(Valve("HV-102"))
+    fs.connect(cooler.tube_out, outlet.inlet)
+    point = fs.add(SamplePoint(), on=outlet.outlet)
+    fs.route()
+    _assert_seated(point, outlet, "outlet")
+    assert fs.validate(diagram="p&id") == []
+    assert [r["tag"] for r in fs.equipment_list()] == ["SC-101"]

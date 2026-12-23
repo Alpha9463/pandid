@@ -3606,8 +3606,8 @@ class EndFitting(Unit):
     """Fitting that closes a free nozzle or the free end of a line.
 
     The variant picks the closure: ``cap`` (the default; ISO 10628-2
-    item 24.24), ``blind_flange`` (item 24.22), ``plug`` and
-    ``hose_connection``. Put it on the end it closes with
+    item 24.24), ``blind_flange`` (item 24.22), ``plug``,
+    ``hose_connection`` and ``sample_point``. Put it on the end it closes with
     ``fs.add(Cap(), on=valve.outlet)``; it is drawn there, its neck
     leaving the nozzle. An end fitting has no tag.
 

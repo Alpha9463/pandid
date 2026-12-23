@@ -418,6 +418,10 @@ DEVICES = {
 
     Put it on the line's end: ``fs.add(HoseConnection(), on=valve.outlet)``.
 """),
+    ("end_fitting", "sample_point"): ("SamplePoint", """Sample point: the open end a sample is drawn off at.
+
+    Put it on the end of the sample line: ``fs.add(SamplePoint(), on=valve.outlet)``.
+"""),
 
     # --- Reactors -----------------------------------------------------
     ("reactor", "default"): ("StirredTankReactor", """Stirred-tank reactor: a charge vessel with a top agitator.
