@@ -1107,9 +1107,15 @@ class Flowsheet:
 
         if isinstance(unit, EndFitting) and on is not None:
             if not isinstance(on, Port):
+                from pandid.units import Unit, _closer
+
+                given = f"but {on.name} is a unit" if isinstance(on, Unit) else "not a line"
+                free = [f"{on.name}.{n}" for n, p in on.ports.items() if p.stream is None
+                        and _closer(p) is None and p.role not in ("signal", "energy")
+                        and p.role not in SHAFT_ROLES] if isinstance(on, Unit) else []
                 raise ValueError(
-                    f"{unit.name}: an end fitting closes a free nozzle or line end, not a "
-                    f"line. Give the port it closes, as on=valve.outlet")
+                    f"{unit.name}: an end fitting closes a free nozzle or line end, "
+                    f"{given}. Give the port it closes, as on={(free or ['valve.outlet'])[0]}")
             if at is not None:
                 raise ValueError(f"{unit.name}: at= is a position on a line, and "
                                  f"on={on.owner.name}.{on.name} is a nozzle")
@@ -1181,10 +1187,13 @@ class Flowsheet:
             If the port is not a free pipe end on this sheet, or the
             fitting cannot join the sheet.
         """
-        from pandid.units import _closer
+        from pandid.units import _closer, _placed_by_port
 
         where = f"{port.owner.name}.{port.name}"
         self._refuse_foreign("on", port)
+        for call, stated in (("pin", unit._pin is not None), ("nozzle", unit._port_faces)):
+            if stated:
+                raise ValueError(_placed_by_port(unit, call))
         closer = _closer(port)
         if closer is not None:
             raise ValueError(f"{unit.name}: {closer.name} already closes {where}")
@@ -1241,7 +1250,8 @@ class Flowsheet:
                 f"and share a tag for that reason, but the balloon has to be asked "
                 f"for from the element: fs.add_balloon(fe303), not a second "
                 f"Instrument carrying the same letters. "
-                f"A Tee repeats against another Tee, having no tag to clash with, "
+                f"A Tee repeats against another Tee, and an end fitting given no "
+                f"name against another such, having no tag to clash with, "
                 f"but the name is still what a stream and a spec entry reach it by, "
                 f"so it may not take one that already means something else."
             )
@@ -3457,6 +3467,8 @@ class Flowsheet:
 
         fallbacks = {i for i, s in enumerate(self.streams)
                      if s.route is not None and s.route.used_fallback and not s.route.manual}
+        if not fallbacks:
+            return False
         through = {c.streams[0] for c in analyze_conflicts(self)
                    if c.kind in ("route-crosses-unit", "blocked-exit")} & fallbacks
         if not through:
