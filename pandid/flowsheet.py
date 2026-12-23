@@ -899,8 +899,10 @@ class Flowsheet:
         self._pin_balloons = False
         self._step_near = False
         # Height of each unit's centre as route() drew the sheet without
-        # its y pins, until the sheet is edited.
+        # its y pins, until the sheet is edited, and whether layout levels
+        # every pipe afresh with the pins instead of starting from it.
         self._unpinned: dict[Unit, float] = {}
+        self._afresh = False
         self.unplaced_instruments: list = []
         # Whether cached frames and routes are stale.
         self._layout_stale = False
@@ -2682,6 +2684,10 @@ class Flowsheet:
         fallback route or tap off its line grows by it; otherwise the
         first layout is.
 
+        Where some but not all equipment is pinned by ``y``, the layout of
+        an edited sheet starts from its drawing without those pins, as
+        route() does.
+
         Parameters
         ----------
         engine : object or None, optional
@@ -2691,6 +2697,7 @@ class Flowsheet:
 
         if not self._in_route:
             self._forget_unheld(edited=False)
+            self._drawn_unpinned(keep=False)
         if self._in_route or all(s.route is None or s.route.manual for s in self.streams):
             self._lay_out(engine, afresh=not self._in_route)
             return
@@ -2742,8 +2749,6 @@ class Flowsheet:
             for st in self.streams:
                 if st.route is not None and not st.route.manual:
                     st.route = None
-        if self._layout_stale and not self._in_route:
-            self._unpinned = {}
         self._mounted_layout = self._exit_tight = self._stack_spans = self._rows_out = False
         self._tees_away = False
         self._fannable = self._far_branches = self._flags_off = False
@@ -2802,7 +2807,9 @@ class Flowsheet:
         is first drawn without those pins. That drawing is kept if it
         meets them, moved by up to a pixel to do so; otherwise the layout
         starts from it and moves the pinned units, and others only as far
-        as they need.
+        as they need. Where that draws a valve or other pipe furniture over
+        a unit, the sheet is levelled afresh with the pins, and that is
+        kept if it draws fewer units over each other.
 
         Attached instruments are placed and the sheet re-routed until
         neither moves, up to
@@ -2978,7 +2985,7 @@ class Flowsheet:
             self._put_drawing(drawn[0])
             self._put_record(drawn[1])
 
-    def _drawn_unpinned(self, router=None) -> bool:
+    def _drawn_unpinned(self, router=None, keep: bool = True) -> bool:
         """Draw an edited sheet as route() does without its equipment's
         ``y`` pins, and keep that if it meets them.
 
@@ -2992,6 +2999,8 @@ class Flowsheet:
         ----------
         router : object or None, optional
             Router with ``route(fs)``; ``None`` uses the default.
+        keep : bool, default=True
+            Whether the drawing may be kept.
 
         Returns
         -------
@@ -3007,7 +3016,7 @@ class Flowsheet:
         if (self._in_route or self._laying_out
                 or not (self._layout_stale or any(u.frame is None for u in self.units))):
             return False
-        self._unpinned = {}
+        self._unpinned, self._afresh = {}, False
         if (not (router is None or type(router) is DefaultRouter)
                 or not (self._engine is None or type(self._engine) is ConstraintLayoutEngine)):
             return False
@@ -3032,7 +3041,7 @@ class Flowsheet:
                 low = min(u.frame.y for u in self.units if u.frame is not None)
                 close_bands(self, ([], [(low - 1.0, low, -off, True)]))
             centres = {u: u.frame.cy for u in units if u.frame is not None}
-            kept = all(u._drawn_as(pin, ports, {}) for u, pin, ports in pins)
+            kept = keep and all(u._drawn_as(pin, ports, {}) for u, pin, ports in pins)
         except Exception:
             centres, kept = {}, False
         finally:
@@ -3122,6 +3131,8 @@ class Flowsheet:
                     self._put_drawing(mains)
             if tries and self._furniture_over:
                 self._furniture_apart_if_better(router)
+            if tries and self._furniture_over and self._unpinned:
+                self._level_afresh_if_apart(router)
             if tries and self._auto_laid:
                 self._keep_on_sheet(router or DefaultRouter())
                 self._close_bands()
@@ -3137,6 +3148,30 @@ class Flowsheet:
             if not outer:
                 self._stated_then = self._stated()
         return True
+
+    def _level_afresh_if_apart(self, router=None) -> None:
+        """Draw the sheet again with every pipe levelled afresh with the
+        ``y`` pins, and keep that if it draws fewer units over each other.
+
+        Parameters
+        ----------
+        router : object or None, optional
+            Router with ``route(fs)``; ``None`` uses the default.
+        """
+        from pandid.routing.lanes import _score
+
+        drawn, over = self._drawing(), _score(self)[0]["unit-overlap"]
+        self._afresh = self._layout_stale = True
+        try:
+            self._route_drawing(router)
+            if self._furniture_over:
+                self._furniture_apart_if_better(router)
+            apart = _score(self)[0]["unit-overlap"] < over
+        except Exception:
+            apart = False
+        if not apart:
+            self._afresh = False
+            self._put_drawing(drawn)
 
     def _furniture_apart_if_better(self, router=None) -> None:
         """Draw the sheet again with pipe furniture drawn over a unit moved

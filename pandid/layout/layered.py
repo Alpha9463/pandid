@@ -362,7 +362,7 @@ def place_equipment(fs: Flowsheet, units: list[Unit], links: list[Link],
         # Pins on a third of the stacks, none where it is drawn, set the
         # sheet out: level its pipes afresh.
         off = [abs(y - n.y) for n, y in ypins.items()]
-        hold = not (1 < len(off) >= len(nodes) / 3 and min(off) > 1.0)
+        hold = not fs._afresh and not (1 < len(off) >= len(nodes) / 3 and min(off) > 1.0)
         if max(off) > 1e-6:
             if hold:
                 _pin_order(layers, pkg, ypins)
@@ -1486,9 +1486,7 @@ def _pin_order(layers: dict[int, list[_Node]], pkg: dict[_Node, int],
                pins: dict[_Node, float]) -> None:
     """Order each layer by height with the ``y`` pins applied.
 
-    A stack that does not fit between the sheet's top edge and a pinned
-    stack below it goes under the pinned one. Each package's nodes stay
-    together.
+    Each package's nodes stay together.
 
     Parameters
     ----------
@@ -1500,14 +1498,7 @@ def _pin_order(layers: dict[int, list[_Node]], pkg: dict[_Node, int],
         Top of each stack a ``y`` pin sets.
     """
     for layer in layers.values():
-        start = {n: n.y for n in layer}
         layer.sort(key=lambda n: pins.get(n, n.y) + n.h / 2)
-        for n in [n for n in layer if n in pins]:
-            while (k := layer.index(n)) and layer[k - 1] not in pins:
-                room = sum(_step(a, b, {}, start) for a, b in zip(layer[:k], layer[1:k + 1]))
-                if pins[n] >= layer[0].pad.north + room:
-                    break
-                layer[k - 1], layer[k] = n, layer[k - 1]
         _group(layer, pkg)
 
 

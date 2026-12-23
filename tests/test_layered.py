@@ -607,8 +607,10 @@ def test_a_y_pin_where_a_unit_is_drawn_moves_nothing() -> None:
 def test_a_y_pin_rounded_to_the_pixel_moves_nothing_further() -> None:
     before = _drawn(_column_sheet, {})
     after = _drawn(_column_sheet, {"C-1": before["C-1"].y + 0.4})
-    assert after["C-1"].y == pytest.approx(before["C-1"].y + 0.4)
-    assert not _moved(before, after, by=0.5)
+    # The whole drawing moves with the unit, so its level pipes stay level.
+    assert {n: f.y for n, f in after.items()} == pytest.approx(
+        {n: f.y + 0.4 for n, f in before.items()}
+    )
 
 
 def test_a_port_y_pin_where_the_port_is_drawn_moves_nothing() -> None:
@@ -681,3 +683,67 @@ def test_a_y_pin_where_a_unit_is_drawn_keeps_a_folded_sheet_folded() -> None:
     assert not _moved(before, _drawn(train, {"V-3": before["V-3"].y}))
     after = _drawn(train, {"V-3": before["V-3"].y + 40.0})
     assert {n for n in _moved(before, after) if before[n].y > before["V-3"].y + 200.0} == set()
+
+
+@pytest.mark.parametrize("by", [0.0, 100.0])
+def test_a_y_pin_draws_the_same_laid_out_first(by: float) -> None:
+    pins = {"P-1": _drawn(_column_sheet, {})["P-1"].y + by}
+    fs = _column_sheet()
+    for unit in fs.units:
+        if unit.name in pins:
+            unit.pin(y=pins[unit.name])
+    fs.layout()
+    fs.route()
+    laid = {unit.name: unit.frame for unit in fs.units if unit.frame is not None}
+    assert not _moved(_drawn(_column_sheet, pins), laid)
+
+
+def _exchanger_bank() -> Flowsheet:
+    """Build three valved exchangers in parallel between a splitter and a mixer."""
+    fs = Flowsheet("Exchanger bank")
+    feed, tank = fs.add(Feed("Feed")), fs.add(U.Tank("TK-1"))
+    split = fs.add(U.Splitter("SP", n_outlets=3))
+    header = fs.add(U.Mixer("MX", n_inlets=3))
+    fs.connect(feed.outlet, tank.inlet)
+    fs.connect(tank.outlet, split.inlet)
+    for i, name in enumerate(("E-A", "E-B", "E-C")):
+        exchanger = fs.add(D.ShellAndTubeExchanger(name))
+        inlet = fs.connect(split.outlets[i], exchanger.tube_in)
+        fs.connect(exchanger.tube_out, header.inlets[i])
+        fs.add(U.Valve(f"HV-{i}", variant="gate"), on=inlet)
+    fs.connect(header.outlet, fs.add(Product("Product")).inlet)
+    return fs
+
+
+def test_two_parallel_trains_can_be_swapped_by_y_pins() -> None:
+    before = _drawn(_exchanger_bank, {})
+    fs = _exchanger_bank()
+    swap = {"E-B": before["E-C"].y, "E-C": before["E-B"].y}
+    for unit in fs.units:
+        if unit.name in swap:
+            unit.pin(y=swap[unit.name])
+    fs.route()
+    assert not [i for i in fs.validate() if i.code == "unit-overlap"]
+    assert {u.name: u.frame.y for u in fs.units if u.frame and u.name in swap} == swap
+
+
+def _cooler_sheet() -> Flowsheet:
+    """Build a pumped feed through a water-cooled exchanger."""
+    fs = Flowsheet("Cooler")
+    feed, water = fs.add(Feed("Feed")), fs.add(Feed("CWS"))
+    pump = fs.add(U.Pump("P-1"))
+    cooler = fs.add(D.ShellAndTubeExchanger("E-1"))
+    product, warm = fs.add(Product("Product")), fs.add(Product("CWR"))
+    fs.connect(feed.outlet, pump.suction)
+    fs.connect(pump.discharge, cooler.tube_in)
+    fs.connect(cooler.tube_out, product.inlet)
+    fs.connect(water.outlet, cooler.shell_in)
+    fs.connect(cooler.shell_out, warm.inlet)
+    return fs
+
+
+def test_a_unit_moved_up_keeps_a_neighbour_drawn_close_above_it() -> None:
+    before = _drawn(_cooler_sheet, {})
+    after = _drawn(_cooler_sheet, {"P-1": before["P-1"].y - 60.0})
+    assert before["CWS"].y < before["E-1"].y
+    assert 0.0 <= after["CWS"].y < after["E-1"].y
