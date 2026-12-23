@@ -399,6 +399,41 @@ def two_columns() -> P.Flowsheet:
     return fs
 
 
+def recycle_make_up() -> P.Flowsheet:
+    """Build a reactor and column with bottoms recycled through a make-up mixer.
+
+    Returns
+    -------
+    pandid.Flowsheet
+        The sheet, not laid out.
+    """
+    fs = P.Flowsheet("Unreacted recycle")
+    f, mk, d, b = _flags(fs, "<Feed", "<Catalyst Make-up", ">Lights", ">Heavies")
+    m, r = fs.add(P.Mixer("M-901", n_inlets=2)), fs.add(P.Reactor("R-901"))
+    c, e = fs.add(P.DistillationColumn("T-901")), fs.add(P.Condenser("E-901"))
+    v = fs.add(P.Vessel("V-901", variant="horizontal"))
+    k, t, bl = fs.add(P.KettleReboiler("E-902")), fs.add(P.Tee()), fs.add(P.Tee())
+    p, n = fs.add(P.Pump("P-901")), fs.add(P.Mixer("M-902", n_inlets=2))
+    fs.connect(f, m.inlets[0])
+    fs.connect(m.outlet, r.feed)
+    fs.connect(r.outlet, c.feed)
+    fs.connect(c.overhead, e.shell_in)
+    fs.connect(e.shell_out, v.inlet)
+    fs.connect(v.outlet, t.inlet)
+    fs.connect(t.outlet, d)
+    fs.connect(t.branch, c.reflux_in, draw_as_recycle=True)
+    fs.connect(c.bottoms, k.shell_in)
+    fs.connect(k.shell_out, c.boilup_in, draw_as_recycle=True)
+    fs.connect(k.bottoms, bl.inlet)
+    fs.connect(bl.outlet, b)
+    fs.connect(bl.branch, p.suction)
+    fs.connect(p.discharge, n.inlets[0], draw_as_recycle=True)
+    fs.connect(mk, n.inlets[1])
+    ret = fs.connect(n.outlet, m.inlets[1], draw_as_recycle=True)
+    fs.add(P.ControlValve("FV-901"), on=ret)
+    return fs
+
+
 def relief_drum() -> P.Flowsheet:
     """Build a surge drum with a relief valve, a drain and a pump.
 
@@ -439,4 +474,5 @@ SHEETS = {
     "utility_headers": utility_headers,
     "grinding": grinding,
     "two_columns": two_columns,
+    "recycle_make_up": recycle_make_up,
 }

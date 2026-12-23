@@ -5,12 +5,18 @@ from __future__ import annotations
 import pytest
 
 from pandid import (
+    Absorber,
     ControlValve,
     Feed,
     Flowsheet,
     GravitySeparator,
+    Heater,
+    Mixer,
     Product,
+    Pump,
     Reactor,
+    Stripper,
+    Tee,
     Valve,
     ValveStation,
 )
@@ -766,3 +772,29 @@ def test_an_angle_valve_off_a_package_turns_its_corner_outside_the_frame() -> No
     assert real_bends(stream_polyline(inlet)) + real_bends(stream_polyline(outlet)) <= 1
     assert not [issue for issue in fs.validate() if issue.code == "package-encloses"]
     assert _clean(fs)
+
+
+def test_a_valve_on_a_declared_return_line_leaves_it_over_the_top() -> None:
+    """Check that a return line with a valve is tried as the recycle it is drawn as."""
+    fs = Flowsheet("Absorber with make-up")
+    absorber, stripper = fs.add(Absorber("T-1", n_feeds=2)), fs.add(Stripper("T-2"))
+    pump, heater = fs.add(Pump("P-1")), fs.add(Heater("E-1"))
+    tee, mixer = fs.add(Tee()), fs.add(Mixer("M-1", n_inlets=2))
+    valve = fs.add(ControlValve("FV-1"))
+    fs.connect(fs.add(Feed("Sour gas")).outlet, absorber.feeds[1])
+    fs.connect(absorber.overhead, fs.add(Product("Sweet gas")).inlet)
+    fs.connect(absorber.bottoms, pump.suction)
+    fs.connect(pump.discharge, heater.inlet)
+    fs.connect(heater.outlet, stripper.feed)
+    fs.connect(stripper.overhead, fs.add(Product("Acid gas")).inlet)
+    fs.connect(tee.branch, fs.add(Product("Purge")).inlet)
+    fs.connect(fs.add(Feed("Make-up")).outlet, mixer.inlets[1])
+    for a, b in (
+        (stripper.bottoms, tee.inlet),
+        (tee.outlet, mixer.inlets[0]),
+        (mixer.outlet, valve.inlet),
+        (valve.outlet, absorber.feeds[0]),
+    ):
+        fs.connect(a, b, draw_as_recycle=True)
+    fs.route()
+    assert measure_final(fs).crossings <= 1
