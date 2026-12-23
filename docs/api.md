@@ -186,12 +186,11 @@ A socket (26.6) is an outlet, `socket_1`, `socket_2`, and so on in the order
 given. A face with no straight wall, or a fraction off the wall, is refused.
 
 ```python
-from pandid import Flowsheet, Product, Vessel
+from pandid import Flowsheet, SamplePoint, Vessel
 
 fs = Flowsheet("Drum")
 d101 = fs.add(Vessel("D-101", manholes=[("E", 0.3)], sockets=[("W", 0.7)]))
-sample = fs.add(Product("Sample"))
-fs.connect(d101.socket_1, sample.inlet)
+fs.add(SamplePoint("SP-101"), on=d101.socket_1)
 fs.render("drum.svg")
 ```
 
