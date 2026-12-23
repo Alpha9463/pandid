@@ -92,7 +92,7 @@ def covering(fs: Flowsheet) -> dict[tuple, set[int]]:
         meets.
     """
     from pandid.layout.attach import stream_path
-    from pandid.layout.conflicts import boxes_overlap, segment_crosses_box
+    from pandid.layout.conflicts import boxes_overlap, polyline_crosses_box
     from pandid.package import frame as package_frame
     from pandid.portgeom import unit_box
     from pandid.render.line_markers import line_markers
@@ -135,8 +135,7 @@ def covering(fs: Flowsheet) -> dict[tuple, set[int]]:
         set[int]
             Their indexes in ``notes``.
         """
-        return {i for i, note in enumerate(notes)
-                if any(segment_crosses_box(a, b, note) for a, b in zip(points, points[1:]))}
+        return {i for i, note in enumerate(notes) if polyline_crosses_box(points, note)}
 
     out: dict[tuple, set[int]] = {}
 
