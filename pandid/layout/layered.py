@@ -1317,19 +1317,19 @@ def _straighten(layers: dict[int, list[_Node]], segs: list[_Seg],
                 continue
             t = []
             for other, theirs, mine, up, down, w in near.get(n, []):
-                off = theirs - mine + up - down
-                gap = abs(start[other] + off - start[n]) if start else 0.0
+                level = other.y + theirs - mine + up - down
+                gap = abs(level - other.y + start[other] - start[n]) if start else 0.0
                 # Whether the pipe holds the stack where it starts.
                 still = gap > 1e-6 and (gap > BAND_GAP or up or down
                                         or abs(other.y - start[other]) <= 1.0)
-                t.append((start[n] if still else other.y + off, w))
+                t.append((start[n] if still else level, w))
             targets.append(t or [(n.y, 1e-3)])
         tops = _isotonic(targets, [_step(n, b, rises, start) for n, b in zip(layer, layer[1:])])
         above = None
         for n, y in zip(layer, tops):
-            if pins and n not in pinned:
+            if start and n not in pinned:
                 # Keep the stack on the sheet, and clear of the one above.
-                y = max(y, min(start.get(n, 0.0), n.pad.north),
+                y = max(y, min(start[n], n.pad.north),
                         above.y + _step(above, n, rises, start) if above else -math.inf)
             n.y, above = y, n
 

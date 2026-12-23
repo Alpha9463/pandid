@@ -195,6 +195,9 @@ These are removed in 0.4.0.
 
 ### Fixed
 
+- Pinning a unit's `y` where it is already drawn, in a fresh script, leaves every
+  other unit where it was. Pinning it elsewhere moves the others only as far as
+  they need, and keeps them on the sheet while there is room.
 - A shared display's square in the field,
   `Instrument("FI", 301, variant="shared", display="field")`, is drawn without
   the central bar, and its spec reads back in the field.
