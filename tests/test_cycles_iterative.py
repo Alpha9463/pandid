@@ -254,6 +254,7 @@ def _loop(tags: str, declared: str, feed: str = "") -> Flowsheet:
         ("ZYXA", "XA", "", "A"),
         ("MRSK", "RK", "M", "K"),
         ("MRSK", "MRSK", "M", "K"),
+        ("MRSKCD", "SKCD", "M", "D"),
     ],
 )
 def test_a_loop_is_cut_at_its_last_declared_stream_in_any_order(
@@ -277,6 +278,26 @@ def _two_towers(tags: str) -> Flowsheet:
     fs.connect(b.out_1, machine.suction)
     fs.connect(machine.discharge, a.in_1, draw_as_recycle=True)
     return fs
+
+
+@pytest.mark.parametrize("on_return", [(0, 1, 2), (1, 2), (0, 2), (2,)])
+def test_a_recycle_with_make_up_is_cut_where_it_re_enters_the_process(
+    on_return: tuple[int, ...],
+) -> None:
+    """Check that a make-up feed into the return line does not move the cut to it."""
+    fs = Flowsheet("make-up")
+    m, r, s, n = (fs.add(U.Block(t, inputs=["W", "W"], outputs=["E", "E"])) for t in "MRSN")
+    pump = fs.add(U.Pump("P"))
+    for name, inlet in (("Make-up", n.in_2), ("Feed", m.in_2)):
+        fs.connect(fs.add(U.Feed(name)).outlet, inlet)
+    fs.connect(m.out_1, r.in_1)
+    fs.connect(r.out_1, s.in_1)
+    fs.connect(s.out_2, fs.add(U.Product("Product")).inlet)
+    returns = ((s.out_1, pump.suction), (pump.discharge, n.in_1), (n.out_1, m.in_1))
+    for i, (a, b) in enumerate(returns):
+        fs.connect(a, b, draw_as_recycle=i in on_return)
+    for seed in range(12):
+        assert _cuts(_reordered(fs, seed)) == {("N", "out_1")}, seed
 
 
 def test_renaming_units_does_not_move_the_cut_between_two_declared_streams() -> None:

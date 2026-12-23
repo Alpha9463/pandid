@@ -394,11 +394,12 @@ A returned `Stream` exposes `source`, `dest`, `kind`, `name`, `route`,
 and `markers`. `properties` supplies text or
 numbers for the stream table; no balances are calculated. `draw_as_recycle`
 cuts a loop at that line, whatever order the sheet is written in: units are laid
-out left to right from its destination round to its source. If several lines of
-one loop are declared, the one furthest from the feeds is cut, unless another
-closes a loop of its own. Lines equally far are told apart by the kind and
-connections of their units, and by unit name only where those match all the way
-round. It has no effect on a line in no loop.
+out left to right from its destination round to its source. Declare the line
+that re-enters the process: where a make-up joins the recycle, the line out of
+the make-up mixer, not the line into it. If several lines of one loop are
+declared, the one that enters the longest stretch of equipment joined by
+undeclared lines is cut, unless another closes a loop of its own. It has no
+effect on a line in no loop.
 `via()` overrides its automatic route.
 
 ### Line numbers
