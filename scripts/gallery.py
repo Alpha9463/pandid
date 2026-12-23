@@ -47,7 +47,7 @@ def _pandid_is_this_checkout() -> None:
     where = pathlib.Path(pandid.__file__).resolve()
     if not where.is_relative_to(ROOT):
         raise SystemExit(
-            f"refusing to generate the gallery: pandid was imported from\n"
+            f"refusing to draw: pandid was imported from\n"
             f"    {where}\n"
             f"which is not this checkout at\n    {ROOT}\n"
             f"The drawings would be the installed release's, not this tree's."
