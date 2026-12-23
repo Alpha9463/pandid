@@ -10,10 +10,11 @@ import math
 from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Sequence
+    from collections.abc import Collection, Iterable, Sequence
 
     from pandid.geometry import Frame
     from pandid.ports import Port
+    from pandid.render.symbols import Overlay
     from pandid.units import Unit, _Families
 
 
@@ -468,32 +469,118 @@ def body_box(unit: "Unit", frame, bare: bool = False) -> tuple[float, float, flo
     sym = _placed_sym(unit, frame)
     if not any(bare or o.group == 26 for o in sym.overlays):
         return unit_box(unit, frame)
+    return _part_box(sym, frame, _reach(o for o in sym.overlays if not bare and o.group != 26))
 
-    def reach(parts) -> tuple[float, float, float, float]:
-        """Return the box round the body and some parts, in body fractions.
 
-        Parameters
-        ----------
-        parts : Iterable[Overlay]
-            Parts drawn on the body.
+def _reach(parts: "Iterable[Overlay]") -> tuple[float, float, float, float]:
+    """Return the box round a body and some of its parts, in body fractions.
 
-        Returns
-        -------
-        tuple[float, float, float, float]
-            ``(x_min, y_min, x_max, y_max)``.
-        """
-        parts = list(parts)
-        return (min([0.0, *(o.x for o in parts)]), min([0.0, *(o.y for o in parts)]),
-                max([1.0, *(o.x + o.w for o in parts)]), max([1.0, *(o.y + o.h for o in parts)]))
+    Parameters
+    ----------
+    parts : Iterable[Overlay]
+        Parts drawn on the body.
 
-    lx, ly, hx, hy = reach(sym.overlays)
-    kept = reach(o for o in sym.overlays if not bare and o.group != 26)
+    Returns
+    -------
+    tuple[float, float, float, float]
+        ``(x_min, y_min, x_max, y_max)``.
+    """
+    parts = list(parts)
+    return (min([0.0, *(o.x for o in parts)]), min([0.0, *(o.y for o in parts)]),
+            max([1.0, *(o.x + o.w for o in parts)]), max([1.0, *(o.y + o.h for o in parts)]))
+
+
+def _part_box(sym, frame, part: tuple[float, float, float, float]
+              ) -> tuple[float, float, float, float]:
+    """Return the sheet box of a box given in fractions of a symbol's body.
+
+    Parameters
+    ----------
+    sym : Symbol
+        Placed symbol.
+    frame : Frame or _Slot
+        Its placement.
+    part : tuple[float, float, float, float]
+        Box to map, in body fractions.
+
+    Returns
+    -------
+    tuple[float, float, float, float]
+        ``(x_min, y_min, x_max, y_max)``.
+    """
+    lx, ly, hx, hy = _reach(sym.overlays)
     rot, mirrored, mirror_y = _xform(frame)
     corners = [_to_box(sym, (fx - lx) / (hx - lx) * sym.width, (fy - ly) / (hy - ly) * sym.height,
                        frame.w, frame.h, rot, mirrored, mirror_y)[0]
-               for fx, fy in (kept[:2], kept[2:])]
+               for fx, fy in (part[:2], part[2:])]
     xs, ys = [frame.x + x for x, _ in corners], [frame.y + y for _, y in corners]
     return min(xs), min(ys), max(xs), max(ys)
+
+
+def motor_box(unit: "Unit", frame) -> tuple[float, float, float, float] | None:
+    """Return the box of the agitator motor drawn on a unit, if any.
+
+    Parameters
+    ----------
+    unit : Unit
+        Unit to measure.
+    frame : Frame
+        Its placement.
+
+    Returns
+    -------
+    tuple[float, float, float, float] or None
+        ``(x_min, y_min, x_max, y_max)``.
+    """
+    sym = _placed_sym(unit, frame)
+    motor = next((o for o in sym.overlays if (o.group, o.name) == (20, "motor")), None)
+    if motor is None:
+        return None
+    return _part_box(sym, frame, (motor.x, motor.y, motor.x + motor.w,
+                                  motor.y + motor.h))
+
+
+def drawn_point(unit: "Unit", frame, face: str, at: float) -> tuple[float, float] | None:
+    """Return where a unit's drawing is first met going in from a face.
+
+    Parameters
+    ----------
+    unit : Unit
+        Placed unit.
+    frame : Frame
+        Its placement.
+    face : str
+        ``"N"``, ``"S"``, ``"E"`` or ``"W"`` as drawn.
+    at : float
+        Sheet coordinate along the face.
+
+    Returns
+    -------
+    tuple[float, float] or None
+        The point, or None where nothing is drawn before the middle of
+        the unit's body.
+    """
+    from pandid.render.outline import svg_segments
+
+    sym = _placed_sym(unit, frame)
+    rot, mirrored, mirror_y = _xform(frame)
+    along = 1 if face in ("W", "E") else 0
+    into = 1 - along
+    met = []
+    for a, b in svg_segments(sym.svg):
+        (ax, ay), (bx, by) = (_to_box(sym, x, y, frame.w, frame.h, rot, mirrored, mirror_y)[0]
+                              for x, y in (a, b))
+        a, b = (frame.x + ax, frame.y + ay), (frame.x + bx, frame.y + by)
+        if a[along] != b[along] and min(a[along], b[along]) <= at <= max(a[along], b[along]):
+            t = (at - a[along]) / (b[along] - a[along])
+            met.append(a[into] + t * (b[into] - a[into]))
+    box = body_box(unit, frame, bare=True)
+    middle = (box[into] + box[into + 2]) / 2
+    sign = 1 if face in ("W", "N") else -1
+    first = min(met, key=lambda v: sign * v, default=None)
+    if first is None or sign * (first - middle) > 0.5:
+        return None
+    return (at, first) if along == 0 else (first, at)
 
 
 def tag_width(tag: str) -> float:

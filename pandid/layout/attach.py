@@ -45,6 +45,10 @@ TOUCHING = 1.0
 
 Box = tuple[float, float, float, float]
 
+#: Where a balloon taps: the face of a unit host, or None on a line, and
+#: the fraction along that face of the body, or along the line.
+Spot = tuple[str | None, float]
+
 
 def is_attached(unit: "Unit | None") -> bool:
     """Return whether a unit is positioned by a host.
@@ -197,16 +201,18 @@ def _anchor(inst: "Instrument") -> tuple[Point, Point] | None:
     tuple[Point, Point] or None
         Tap point and direction, or None if the host is unplaced.
     """
-    from pandid.portgeom import face_point
+    from pandid.portgeom import COMPASS, face_point
     from pandid.streams import Stream
 
     host = inst.host
     assert host is not None
+    spot = chosen_spot(inst)
     if isinstance(host, Stream):
         points = logical_stream_path(host)
         if len(points) < 2:
             return None
-        return _along(points, float(inst.at if inst.at is not None else 0.5))
+        return _along(points, spot[1] if spot is not None else
+                      float(inst.at if inst.at is not None else 0.5))
     if host.frame is None:
         return None
     taps = tap_points(inst)
@@ -215,6 +221,10 @@ def _anchor(inst: "Instrument") -> tuple[Point, Point] | None:
         (ax, ay), (bx, by) = taps
         (_px, _py), (nx, ny) = face_point(host, host.frame, inst.face or "E")
         return ((ax + bx) / 2, (ay + by) / 2), (-ny, nx)
+    moved_to = None if spot is None else spot_point(host, spot)
+    if spot is not None and moved_to is not None:
+        nx, ny = COMPASS[spot[0] or "E"]
+        return moved_to, (-ny, nx)
     face = free_face(inst) or inst.face or "E"
     point, (nx, ny) = face_point(host, host.frame, face)
     fs = inst.flowsheet
@@ -223,6 +233,48 @@ def _anchor(inst: "Instrument") -> tuple[Point, Point] | None:
     if moved is None and axial is not None:
         return axial, (-ny, nx)
     return _on_body(inst, host, face, moved or point), (-ny, nx)
+
+
+def chosen_spot(inst: "Instrument") -> Spot | None:
+    """Return the spot route() moved a balloon's tap to, if it did.
+
+    Parameters
+    ----------
+    inst : Instrument
+        Attached balloon.
+
+    Returns
+    -------
+    Spot or None
+        The spot, or None if the tap was not moved or the balloon's
+        attachment has changed since.
+    """
+    fs = inst.flowsheet
+    spot, attachment = (None, None) if fs is None else fs._spots.get(id(inst), (None, None))
+    return spot if attachment == _attachment(inst) else None
+
+
+def spot_point(host: "Unit", spot: Spot) -> Point | None:
+    """Return the point of a unit's drawing a spot on its face is at.
+
+    Parameters
+    ----------
+    host : Unit
+        Placed unit.
+    spot : Spot
+        Spot on one of its faces.
+
+    Returns
+    -------
+    Point or None
+        The point, or None where nothing is drawn there.
+    """
+    from pandid.portgeom import body_box, drawn_point
+
+    face, at = spot[0] or "E", spot[1]
+    k = 1 if face in ("W", "E") else 0
+    box = body_box(host, host.frame, bare=True)
+    return drawn_point(host, host.frame, face, box[k] + at * (box[k + 2] - box[k]))
 
 
 def axial_start(inst: "Instrument") -> Point | None:
@@ -778,11 +830,11 @@ def _attachment(inst: "Instrument") -> tuple:
     Returns
     -------
     tuple
-        Its host, ``at``, face, whether the face was stated, ``offset``,
-        ``angle`` and ``relation``.
+        Its host, ``at`` and whether it was stated, face and whether it
+        was stated, ``offset``, ``angle`` and ``relation``.
     """
-    return (id(inst.host), inst.at, inst.face, inst._face_stated, inst.offset, inst.angle,
-            inst.relation)
+    return (id(inst.host), inst.at, inst._at_stated, inst.face, inst._face_stated, inst.offset,
+            inst.angle, inst.relation)
 
 
 def _typed_boxes(fs: "Flowsheet", units: "list[Unit]") -> dict[int, Box]:

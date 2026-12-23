@@ -6,12 +6,25 @@ import math
 import re
 import warnings
 import xml.etree.ElementTree as ET
+from collections.abc import Iterable
 from typing import Any, NamedTuple
 
 import pytest
 
 from pandid import units
 from pandid.portgeom import outward_dir, port_offset, port_point, resolve_size
+from pandid.render.outline import (
+    _NUM,
+    IDENTITY as _IDENTITY,
+    Matrix,
+    Point,
+    Segment,
+    _numbers as _nums,
+    apply as _apply,
+    compose as _compose,
+    parse_transform as _parse_transform,
+    svg_segments as _collect_segments,
+)
 from pandid.render.symbols import (
     CENTRED,
     FROM_START,
@@ -31,263 +44,6 @@ _AGITATORS = {name for group, name in default_registry._parts if group == 28}
 BOX_EPS = 1.0  # bounding-box slack, in symbol-space units
 GEOM_TOL = 2.0  # max distance from a port to the nearest drawn segment
 
-Point = tuple[float, float]
-Segment = tuple[Point, Point]
-Matrix = tuple[float, float, float, float, float, float]  # a b c d e f, SVG order
-
-# SVG geometry helpers
-
-_IDENTITY: Matrix = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
-
-
-def _compose(parent: Matrix, child: Matrix) -> Matrix:
-    """Compose two affine transforms."""
-    pa, pb, pc, pd, pe, pf = parent
-    ca, cb, cc, cd, ce, cf = child
-    return (
-        pa * ca + pc * cb,
-        pb * ca + pd * cb,
-        pa * cc + pc * cd,
-        pb * cc + pd * cd,
-        pa * ce + pc * cf + pe,
-        pb * ce + pd * cf + pf,
-    )
-
-
-def _apply(m: Matrix, x: float, y: float) -> Point:
-    """Apply an affine transform to a point."""
-    a, b, c, d, e, f = m
-    return (a * x + c * y + e, b * x + d * y + f)
-
-
-_NUM = r"-?\d*\.?\d+(?:[eE][-+]?\d+)?"
-
-
-def _nums(s: str) -> list[float]:
-    """Parse numeric SVG values."""
-    return [float(x) for x in re.findall(_NUM, s)]
-
-
-def _parse_transform(s: str) -> Matrix:
-    """Parse supported SVG transforms.
-
-    Parameters
-    ----------
-    s : str
-        SVG transform attribute.
-
-    Returns
-    -------
-    Matrix
-        Combined affine transform.
-    """
-    m = _IDENTITY
-    for name, args in re.findall(r"(\w+)\s*\(([^)]*)\)", s or ""):
-        vals = _nums(args)
-        if not vals:
-            continue
-        f: Matrix
-        if name == "translate":
-            f = (1.0, 0.0, 0.0, 1.0, vals[0], vals[1] if len(vals) > 1 else 0.0)
-        elif name == "scale":
-            sx = vals[0]
-            sy = vals[1] if len(vals) > 1 else sx
-            f = (sx, 0.0, 0.0, sy, 0.0, 0.0)
-        elif name == "rotate":
-            rad = math.radians(vals[0])
-            co, si = math.cos(rad), math.sin(rad)
-            rot: Matrix = (co, si, -si, co, 0.0, 0.0)
-            if len(vals) >= 3:
-                cx, cy = vals[1], vals[2]
-                f = _compose(
-                    _compose((1.0, 0.0, 0.0, 1.0, cx, cy), rot), (1.0, 0.0, 0.0, 1.0, -cx, -cy)
-                )
-            else:
-                f = rot
-        elif name == "matrix" and len(vals) >= 6:
-            f = (vals[0], vals[1], vals[2], vals[3], vals[4], vals[5])
-        else:
-            continue
-        m = _compose(m, f)
-    return m
-
-
-def _arc_points(x1, y1, rx, ry, phi_deg, large_arc, sweep, x2, y2, n=12):
-    """Sample an SVG elliptical arc."""
-    if rx == 0 or ry == 0:
-        return [(x1, y1), (x2, y2)]
-    phi = math.radians(phi_deg)
-    cphi, sphi = math.cos(phi), math.sin(phi)
-    dx2, dy2 = (x1 - x2) / 2.0, (y1 - y2) / 2.0
-    x1p = cphi * dx2 + sphi * dy2
-    y1p = -sphi * dx2 + cphi * dy2
-    rx, ry = abs(rx), abs(ry)
-    lam = (x1p**2) / (rx**2) + (y1p**2) / (ry**2)
-    if lam > 1:
-        s = math.sqrt(lam)
-        rx, ry = rx * s, ry * s
-    num = rx**2 * ry**2 - rx**2 * y1p**2 - ry**2 * x1p**2
-    den = rx**2 * y1p**2 + ry**2 * x1p**2
-    co = math.sqrt(max(0.0, num / den)) if den else 0.0
-    if large_arc == sweep:
-        co = -co
-    cxp = co * (rx * y1p / ry)
-    cyp = co * (-ry * x1p / rx)
-    cx = cphi * cxp - sphi * cyp + (x1 + x2) / 2.0
-    cy = sphi * cxp + cphi * cyp + (y1 + y2) / 2.0
-
-    def _ang(ux, uy, vx, vy):
-        """Return the signed angle between two vectors."""
-        dot = ux * vx + uy * vy
-        lu, lv = math.hypot(ux, uy), math.hypot(vx, vy)
-        c = max(-1.0, min(1.0, dot / (lu * lv))) if lu and lv else 1.0
-        a = math.acos(c)
-        return -a if (ux * vy - uy * vx) < 0 else a
-
-    theta1 = _ang(1.0, 0.0, (x1p - cxp) / rx, (y1p - cyp) / ry)
-    dtheta = _ang((x1p - cxp) / rx, (y1p - cyp) / ry, (-x1p - cxp) / rx, (-y1p - cyp) / ry)
-    if sweep == 0 and dtheta > 0:
-        dtheta -= 2 * math.pi
-    if sweep == 1 and dtheta < 0:
-        dtheta += 2 * math.pi
-    pts = []
-    for k in range(n + 1):
-        t = theta1 + dtheta * k / n
-        ex, ey = rx * math.cos(t), ry * math.sin(t)
-        pts.append((cx + ex * cphi - ey * sphi, cy + ex * sphi + ey * cphi))
-    return pts
-
-
-_PATH_CMD_ARGS = {"M": 2, "L": 2, "H": 1, "V": 1, "C": 6, "S": 4, "Q": 4, "T": 2, "A": 7, "Z": 0}
-_PATH_TOKEN = re.compile(r"[MLHVCSQTAZ]|" + _NUM, re.I)
-
-
-def _path_segments(d: str) -> list[Segment]:
-    """Flatten an SVG path into line segments.
-
-    Parameters
-    ----------
-    d : str
-        SVG path data.
-
-    Returns
-    -------
-    list[Segment]
-        Path segments.
-    """
-    tokens = _PATH_TOKEN.findall(d)
-    segs: list[Segment] = []
-    i, n = 0, len(tokens)
-    cur = start = (0.0, 0.0)
-    cmd = None
-    while i < n:
-        if tokens[i].upper() in _PATH_CMD_ARGS:
-            cmd = tokens[i]
-            i += 1
-        if cmd is None:
-            break
-        upper = cmd.upper()
-        relative = cmd.islower()
-        nargs = _PATH_CMD_ARGS[upper]
-        if upper == "Z":
-            segs.append((cur, start))
-            cur = start
-            cmd = None
-            continue
-        if i + nargs > n:
-            break
-        args = [float(tokens[i + k]) for k in range(nargs)]
-        i += nargs
-        if upper == "A":
-            rx, ry, rot, laf, sf = args[0], args[1], args[2], args[3], args[4]
-            x, y = args[5], args[6]
-            if relative:
-                x, y = x + cur[0], y + cur[1]
-            pts = _arc_points(cur[0], cur[1], rx, ry, rot, int(laf), int(sf), x, y)
-            segs.extend(zip(pts, pts[1:]))
-            cur = (x, y)
-            continue
-        if upper == "H":
-            x, y = args[0] + (cur[0] if relative else 0.0), cur[1]
-        elif upper == "V":
-            x, y = cur[0], args[0] + (cur[1] if relative else 0.0)
-        else:
-            x, y = args[-2], args[-1]
-            if relative:
-                x, y = x + cur[0], y + cur[1]
-        newp = (x, y)
-        if upper == "M":
-            start, cmd = newp, ("l" if relative else "L")
-        else:
-            segs.append((cur, newp))
-        cur = newp
-    return segs
-
-
-def _ellipse_segments(cx, cy, rx, ry, n=48) -> list[Segment]:
-    """Approximate an ellipse with line segments."""
-    pts = [
-        (cx + rx * math.cos(2 * math.pi * k / n), cy + ry * math.sin(2 * math.pi * k / n))
-        for k in range(n)
-    ]
-    return list(zip(pts, pts[1:] + pts[:1]))
-
-
-def _poly_segments(points_attr: str, *, closed: bool) -> list[Segment]:
-    """Convert polygon coordinates to segments."""
-    nums = _nums(points_attr)
-    pts = list(zip(nums[0::2], nums[1::2]))
-    segs = list(zip(pts, pts[1:]))
-    if closed and len(pts) > 2:
-        segs.append((pts[-1], pts[0]))
-    return segs
-
-
-def _collect_segments(svg: str) -> list[Segment]:
-    """Flatten drawn SVG primitives into world-space segments."""
-    root = ET.fromstring(svg)
-    segs: list[Segment] = []
-
-    def walk(el, m: Matrix) -> None:
-        """Traverse one SVG element tree."""
-        tag = el.tag.split("}")[-1]
-        m2 = _compose(m, _parse_transform(el.get("transform", "")))
-        local: list[Segment] = []
-        if tag == "path" and el.get("d"):
-            local = _path_segments(el.get("d"))
-        elif tag == "rect":
-            x, y = float(el.get("x", 0)), float(el.get("y", 0))
-            w, h = float(el.get("width", 0)), float(el.get("height", 0))
-            corners = [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
-            local = list(zip(corners, corners[1:] + corners[:1]))
-        elif tag == "ellipse":
-            local = _ellipse_segments(
-                float(el.get("cx", 0)),
-                float(el.get("cy", 0)),
-                float(el.get("rx", 0)),
-                float(el.get("ry", 0)),
-            )
-        elif tag == "circle":
-            r = float(el.get("r", 0))
-            local = _ellipse_segments(float(el.get("cx", 0)), float(el.get("cy", 0)), r, r)
-        elif tag == "line":
-            local = [
-                (
-                    (float(el.get("x1", 0)), float(el.get("y1", 0))),
-                    (float(el.get("x2", 0)), float(el.get("y2", 0))),
-                )
-            ]
-        elif tag == "polygon":
-            local = _poly_segments(el.get("points", ""), closed=True)
-        elif tag == "polyline":
-            local = _poly_segments(el.get("points", ""), closed=False)
-        segs.extend((_apply(m2, *a), _apply(m2, *b)) for a, b in local)
-        for child in el:
-            walk(child, m2)
-
-    walk(root, _IDENTITY)
-    return segs
-
 
 def _point_segment_distance(p: Point, a: Point, b: Point) -> float:
     """Measure point-to-segment distance."""
@@ -301,7 +57,7 @@ def _point_segment_distance(p: Point, a: Point, b: Point) -> float:
     return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
 
 
-def _nearest_distance(p: Point, segments: list[Segment]) -> float:
+def _nearest_distance(p: Point, segments: Iterable[Segment]) -> float:
     """Find the nearest segment distance."""
     return min((_point_segment_distance(p, a, b) for a, b in segments), default=math.inf)
 

@@ -4900,7 +4900,7 @@ class Instrument(Unit):
         self._tag = name
         # Attachment intent, set only by attach().
         self.host: "Stream | Unit | None" = None
-        self.at: float | None = None
+        self.at = None
         self.face = None
         self.offset: float = 45.0
         self.angle: float = 90.0
@@ -4934,6 +4934,29 @@ class Instrument(Unit):
         """
         self._face = value
         self._face_stated = value is not None
+
+    @property
+    def at(self) -> float | None:
+        """Return the fraction along a stream host the balloon taps.
+
+        Returns
+        -------
+        float or None
+            Fraction from 0 to 1; ``None`` on a unit host.
+        """
+        return self._at
+
+    @at.setter
+    def at(self, value: float | None) -> None:
+        """Set the fraction along a stream host, stated unless it is None.
+
+        Parameters
+        ----------
+        value : float or None
+            Fraction from 0 to 1, or None.
+        """
+        self._at = value
+        self._at_stated = value is not None
 
     def _resolved_variant(self, name: str, variant: str, display: str | None) -> str:
         """Set :attr:`display` and return the registered variant.
@@ -5160,8 +5183,10 @@ class Instrument(Unit):
         on : Stream or Unit
             Host line or equipment.
         at : float or str, optional
-            Fraction from 0 to 1 inclusive along a stream; default 0.5.
-            A unit face given here is deprecated; use ``face``.
+            Fraction from 0 to 1 inclusive along a stream; default 0.5,
+            which :meth:`~pandid.Flowsheet.route` moves off a valve or
+            other unit there. A unit face given here is deprecated; use
+            ``face``.
         face : str, optional
             Face of a unit, ``"N"``, ``"S"``, ``"E"`` or ``"W"``, or
             ``"top"``, ``"bottom"``, ``"left"`` or ``"right"``; default
@@ -5301,6 +5326,7 @@ class Instrument(Unit):
             self._deprecate_at(at, side, stacklevel=5)
         self.host = on
         self.at = fraction
+        self._at_stated = stream and at is not None
         self.face = side
         self._face_stated = face is not None or old
         self.offset = offset

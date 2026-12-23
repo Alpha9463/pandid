@@ -40,6 +40,7 @@ import gallery  # noqa: E402  (puts this checkout's pandid first on the path)
 from auto_sheets import SHEETS  # noqa: E402
 
 import pandid  # noqa: E402
+from pandid.layout.control import _shared  # noqa: E402
 from pandid.render.svg import (  # noqa: E402
     PROVENANCE_CLOSE,
     PROVENANCE_OPEN,
@@ -49,6 +50,7 @@ from pandid.render.svg import (  # noqa: E402
 from pandid.route_geometry import stream_polyline  # noqa: E402
 from pandid.routing.lanes import _score  # noqa: E402
 from pandid.routing.metrics import crossing_count, path_length, waypoint_segments  # noqa: E402
+from pandid.streams import SIGNAL_KINDS  # noqa: E402
 
 #: Longest step between two parallel runs counted as a jog.
 JOG = 12.0
@@ -203,8 +205,9 @@ def measure(fs: pandid.Flowsheet, kwargs: dict) -> "tuple[dict, str]":
         The measures, and the SVG without its provenance. ``flaws``
         holds the nonzero counts a rise in which is worse: what the
         engine judges its own drawings by, every ``validate()`` and
-        render finding by code, crossings of a tap line, pieces of line
-        under a tag, taps off their line, jogs and :data:`CONFLICTS`.
+        render finding by code, crossings of a tap line, taps drawn along
+        a signal, pieces of line under a tag, taps off their line, jogs
+        and :data:`CONFLICTS`.
     """
     from _quality import measure_final
 
@@ -219,6 +222,11 @@ def measure(fs: pandid.Flowsheet, kwargs: dict) -> "tuple[dict, str]":
              if s.source.owner.frame and s.dest.owner.frame]
     taps = [tap_route(*tap) for tap in tap_lines(fs)]
     flaws["tap-crossings"] = crossing_count(lines + taps) - crossing_count(lines)
+    signals = [stream_polyline(s) for s in fs.streams if s.kind in SIGNAL_KINDS
+               and s.source.owner.frame and s.dest.owner.frame]
+    flaws["tap-along-signal"] = sum(
+        _shared(*run, *other) for tap in taps for run in zip(tap, tap[1:])
+        for line in signals for other in zip(line, line[1:]))
     flaws["tag-on-line"] = fs._judged()["tag-on-line"]
     flaws["tap-off-line"] = len(taps_off)
     flaws["jogs"] = sum(map(jogs, lines))
