@@ -145,15 +145,21 @@ def test_a_sheet_with_no_misread_tap_is_drawn_once(monkeypatch: pytest.MonkeyPat
     assert tried == ["FT-1"]
 
 
-def test_a_transmitter_held_while_another_tap_moves_keeps_its_tap() -> None:
+@pytest.mark.parametrize("pumped", [False, True])
+def test_a_transmitter_held_while_another_tap_moves_keeps_its_tap(pumped: bool) -> None:
     """Keep TT-1's tap straight and off its own signal as TI-2 straightens the line."""
     fs = Flowsheet("exchanger")
     e = fs.add(ShellAndTubeExchanger("E-1"))
-    fs.connect(fs.add(Feed("Feed")).outlet, e.tube_in)
+    feed = fs.add(Feed("Feed")).outlet
+    if pumped:
+        pump = fs.add(Pump("P-1"))
+        fs.connect(feed, pump.suction)
+        feed = pump.discharge
+    fs.connect(feed, e.tube_in)
     out = fs.connect(e.tube_out, fs.add(Product("Product")).inlet)
     steam = fs.connect(fs.add(Feed("Steam")).outlet, e.shell_in)
-    fs.connect(e.shell_out, fs.add(Product("Cond")).inlet)
-    valve = fs.add(ControlValve("TV-1"), on=steam)
+    cond = fs.connect(e.shell_out, fs.add(Product("Cond")).inlet)
+    valve = fs.add(ControlValve("TV-1"), on=cond if pumped else steam)
     tt = fs.add_control_loop("T", 1, measuring=out, acting_on=valve).transmitter
     fs.add_instrument("TI", 2, sensing=e)
     fs.route()
