@@ -365,6 +365,21 @@ def test_on_names_the_unit_given_for_a_port():
         fs.add(Cap(), on=vessel)  # type: ignore[arg-type]
 
 
+def test_on_names_no_closed_port_as_the_example():
+    """Check on= with a unit suggests only a port still free, else a generic one."""
+    fs, vessel = _vessel_sheet()
+    fs.add(Cap(), on=vessel.vent)
+    with pytest.raises(ValueError, match=r"as on=V-101\.relief"):
+        fs.add(Cap(), on=vessel)  # type: ignore[arg-type]
+    valve = fs.add(Valve("HV"))
+    fs.add(Cap(), on=valve.inlet)
+    fs.add(Cap(), on=valve.outlet)
+    with pytest.raises(
+        ValueError, match=r"but HV is a unit\. Give the port it closes, as on=valve\.outlet"
+    ):
+        fs.add(Cap(), on=valve)  # type: ignore[arg-type]
+
+
 def test_the_nozzle_refusal_names_the_host_call_that_turns_the_fitting():
     """Check a seated fitting's nozzle() refusal names a host nozzle() call that works."""
     fs = Flowsheet("Turn")
