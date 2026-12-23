@@ -1,4 +1,4 @@
-"""Check the end fittings: blind flange, cap, plug and hose connection."""
+"""Check the end fittings: blind flange, cap, plug, hose connection and sample point."""
 
 import pytest
 from marks import assert_inked, off_ink
@@ -16,13 +16,19 @@ from pandid import (
     Product,
     Pump,
     Reactor,
+    SamplePoint,
+    ShellAndTubeExchanger,
     Tank,
     Tee,
     Valve,
     Vessel,
 )
+from pandid.document import equipment_table
 from pandid.layout.attach import _free_face, _nozzle_keepouts
+from pandid.layout.conflicts import boxes_overlap
 from pandid.portgeom import port_point, resolve_port, unit_box
+from pandid.render.drawio import label_box
+from pandid.render.svg import _erases, _ink, _obstacle, _unit_label_box, unit_tags
 from pandid.render.symbols import default_registry
 from pandid.units import Unit
 from pandid.validate import _pin_call
@@ -49,7 +55,26 @@ ROWS = [
         (16.25, 12.5),
         [(0, 6.25), (5, 6.25), (10, 6.25), (16.25, 0), (10, 0), (10, 3), (10, 12.5), (16.25, 12.5)],
     ),
+    (
+        SamplePoint,
+        "sample_point",
+        (23.0, 15.0),
+        [
+            (0, 7.5),
+            (5, 7.5),
+            (10, 7.5),
+            (10, 0),
+            (10, 4),
+            (10, 15),
+            (23, 7.5),
+            (16.5, 3.75),
+            (16.5, 11.25),
+        ],
+    ),
 ]
+
+#: Every end fitting class.
+ALL = [BlindFlange, Cap, Plug, HoseConnection, SamplePoint]
 
 
 def _vessel_sheet() -> tuple[Flowsheet, Vessel]:
@@ -113,7 +138,7 @@ def test_the_flange_faces_stand_apart_and_the_cap_has_one():
 
 
 @pytest.mark.parametrize("port", ["vent", "drain", "relief"])
-@pytest.mark.parametrize("cls", [BlindFlange, Cap, Plug, HoseConnection])
+@pytest.mark.parametrize("cls", ALL)
 def test_an_end_fitting_closes_a_free_nozzle(cls, port: str):
     """Check a fitting sits on a vessel nozzle, its neck on the nozzle, reaching out."""
     fs, vessel = _vessel_sheet()
@@ -123,7 +148,7 @@ def test_an_end_fitting_closes_a_free_nozzle(cls, port: str):
     assert fs.validate(diagram="p&id") == []
 
 
-@pytest.mark.parametrize("cls", [BlindFlange, Cap, Plug, HoseConnection])
+@pytest.mark.parametrize("cls", ALL)
 def test_an_end_fitting_closes_a_line_end(cls):
     """Check a fitting sits on the free outlet of a drain valve."""
     fs, valve = _drain_sheet()
@@ -365,6 +390,21 @@ def test_on_names_the_unit_given_for_a_port():
         fs.add(Cap(), on=vessel)  # type: ignore[arg-type]
 
 
+def test_on_names_no_closed_port_as_the_example():
+    """Check on= with a unit suggests only a port still free, else a generic one."""
+    fs, vessel = _vessel_sheet()
+    fs.add(Cap(), on=vessel.vent)
+    with pytest.raises(ValueError, match=r"as on=V-101\.relief"):
+        fs.add(Cap(), on=vessel)  # type: ignore[arg-type]
+    valve = fs.add(Valve("HV"))
+    fs.add(Cap(), on=valve.inlet)
+    fs.add(Cap(), on=valve.outlet)
+    with pytest.raises(
+        ValueError, match=r"but HV is a unit\. Give the port it closes, as on=valve\.outlet"
+    ):
+        fs.add(Cap(), on=valve)  # type: ignore[arg-type]
+
+
 def test_the_nozzle_refusal_names_the_host_call_that_turns_the_fitting():
     """Check a seated fitting's nozzle() refusal names a host nozzle() call that works."""
     fs = Flowsheet("Turn")
@@ -427,3 +467,166 @@ def _seats(seat: bool) -> list[tuple[str, float, float]]:
 def test_a_seated_fitting_takes_no_place_in_the_layout():
     """Check seating fittings moves no unit of the sheet."""
     assert _seats(True) == _seats(False)
+
+
+def test_a_sample_points_triangle_points_away_from_the_line():
+    """Check a sample point on a line coming down draws its apex below its base."""
+    fs, valve = _drain_sheet()
+    valve.pin(orientation=90)
+    point = fs.add(SamplePoint(), on=valve.outlet)
+    fs.route()
+    assert point.frame is not None and point.frame.orientation == 90
+    _assert_seated(point, valve, "outlet")
+
+
+def test_a_sampling_station_draws_a_cooled_sample_to_its_point():
+    """Check a sample taken off a line through a tee and a coil cooler draws clean."""
+    fs = Flowsheet("Sampling")
+    tee = fs.add(Tee())
+    fs.connect(fs.add(Feed("Feed")).outlet, tee.inlet)
+    fs.connect(tee.outlet, fs.add(Product("Product")).inlet)
+    root = fs.add(Valve("HV-101"))
+    fs.connect(tee.branch, root.inlet)
+    cooler = fs.add(
+        ShellAndTubeExchanger("SC-101", variant="coil_tube", description="Sample cooler")
+    )
+    fs.connect(root.outlet, cooler.tube_in)
+    fs.connect(fs.add(Feed("CWS")).outlet, cooler.shell_in)
+    fs.connect(cooler.shell_out, fs.add(Product("CWR")).inlet)
+    outlet = fs.add(Valve("HV-102"))
+    fs.connect(cooler.tube_out, outlet.inlet)
+    point = fs.add(SamplePoint(), on=outlet.outlet)
+    fs.route()
+    _assert_seated(point, outlet, "outlet")
+    assert fs.validate(diagram="p&id") == []
+    assert [r["tag"] for r in fs.equipment_list()] == ["SC-101"]
+
+
+@pytest.mark.parametrize("cls", ALL)
+def test_a_typed_name_is_drawn_as_the_tag_and_a_default_one_is_not(cls):
+    """Check a typed name is drawn beside the fitting in SVG and draw.io, a default one nowhere."""
+    fs, vessel = _vessel_sheet()
+    tagged = fs.add(cls("AP-101"), on=vessel.drain)
+    plain = fs.add(cls(), on=vessel.vent)
+    again = fs.add(cls(), on=vessel.relief)
+    assert (tagged.tag, plain.tag, again.tag) == ("AP-101", "", "")
+    svg = fs.to_svg()
+    values = [c.get("value") or "" for c in _model(fs).iter("mxCell")]
+    assert svg.count(">AP-101<") == 1 and values.count("AP-101") == 1
+    for name in (plain.name, again.name):
+        assert f">{name}<" not in svg and name not in values
+
+
+def _assert_tags_clear(fs: Flowsheet) -> None:
+    """Check each fitting's tag erases no symbol or line and covers no other label."""
+    placed = unit_tags(fs, None, "vertical")
+    ink = _ink(fs, "vertical")
+    tags = [(u, tag, items) for u, tag, items in placed if isinstance(u, EndFitting)]
+    assert tags and all(tag is not None for _, tag, _ in tags)
+    for u, tag, items in tags:
+        obstacles = [
+            _obstacle(unit_box(v, v.frame)) for v in fs.units if v is not u and v.frame is not None
+        ]
+        for box, labels in (
+            (
+                _unit_label_box(tag),
+                [_unit_label_box(t) for v, t, _ in placed if v is not u and t is not None],
+            ),
+            (label_box(u, tag, items), [label_box(v, t, i) for v, t, i in placed if v is not u]),
+        ):
+            assert box is not None
+            assert _erases(box, ink, obstacles) == (0, 0, 0), (u.name, box)
+            assert not any(b is not None and boxes_overlap(box, b) for b in labels), u.name
+
+
+@pytest.mark.parametrize("mirrored", [False, True])
+@pytest.mark.parametrize("orientation", [0, 90, 180, 270])
+def test_a_fitting_tag_keeps_clear_at_every_turn(orientation: int, mirrored: bool):
+    """Check a tagged fitting on a line end labels clear of its valve, the line and their tags."""
+    fs, valve = _drain_sheet()
+    valve.pin(orientation=orientation, mirrored=mirrored)
+    fs.add(SamplePoint("AP-101"), on=valve.outlet)
+    fs.route()
+    _assert_tags_clear(fs)
+
+
+def test_tags_on_neighbouring_nozzles_keep_clear_of_each_other():
+    """Check fittings tagged on the vessel's adjacent vent and relief, and its drain, label apart."""
+    fs, vessel = _vessel_sheet()
+    fs.add(BlindFlange("BF-1"), on=vessel.vent)
+    fs.add(Cap("CAP-7"), on=vessel.relief)
+    fs.add(SamplePoint("AP-101"), on=vessel.drain)
+    fs.add_instrument("LI", 1, sensing=vessel)
+    fs.route()
+    _assert_tags_clear(fs)
+    assert fs.validate(diagram="p&id") == []
+
+
+def test_the_spec_keeps_a_typed_tag_and_a_default_name_apart():
+    """Check a spec, as written before tags were drawn too, reads back each fitting's tag."""
+    spec = {
+        "name": "Ends",
+        "units": [
+            {"kind": "Valve", "name": "HV"},
+            {"kind": "Cap", "name": "CAP", "variant": "cap", "on": ["HV", "inlet"]},
+            {"kind": "Cap", "name": "CAP (2)", "variant": "cap", "on": ["HV", "outlet"]},
+            {"kind": "Vessel", "name": "V-101"},
+            {
+                "kind": "SamplePoint",
+                "name": "AP-101",
+                "variant": "sample_point",
+                "on": ["V-101", "drain"],
+            },
+        ],
+    }
+    fs = Flowsheet.from_dict(spec)
+    assert [u.tag for u in fs.units] == ["HV", "", "", "V-101", "AP-101"]
+    assert fs.to_dict()["units"] == spec["units"]
+    fs.route()
+    again = Flowsheet.from_dict(fs.to_dict())
+    assert again.to_svg() == fs.to_svg()
+
+
+def test_a_typed_fitting_tag_names_one_item():
+    """Check a typed tag may not repeat, while untagged fittings may."""
+    fs, vessel = _vessel_sheet()
+    fs.add(SamplePoint("AP-101"), on=vessel.drain)
+    with pytest.raises(ValueError, match="A unit with the name 'AP-101' already exists"):
+        fs.add(SamplePoint("AP-101"), on=vessel.vent)
+    with pytest.raises(ValueError, match="A unit with the name 'AP-101' already exists"):
+        fs.add(Cap("AP-101"), on=vessel.vent)
+    fs.add(Cap(), on=vessel.vent)
+    fs.add(Cap(), on=vessel.relief)
+    assert [u.name for u in fs.units if isinstance(u, EndFitting)] == ["AP-101", "CAP", "CAP (2)"]
+
+
+def test_a_tagged_fitting_is_scheduled_like_a_valve():
+    """Check a tagged fitting stays off the equipment list but an included table lists it."""
+    fs, vessel = _vessel_sheet()
+    fs.add(SamplePoint("AP-101", description="Spec 5"), on=vessel.drain)
+    assert [r["tag"] for r in fs.equipment_list()] == ["V-101"]
+    assert [row[:2] for row in equipment_table(fs, include=["AP-101"]).rows] == [
+        ("AP-101", "Spec 5")
+    ]
+
+
+def test_on_names_no_shaft_port_as_the_example():
+    """Check on= with a pump whose pipe ports are closed suggests no shaft port."""
+    fs = Flowsheet("Shaft")
+    pump = fs.add(Pump("P-1"))
+    fs.add(Cap(), on=pump.suction)
+    fs.add(Cap(), on=pump.discharge)
+    with pytest.raises(
+        ValueError, match=r"but P-1 is a unit\. Give the port it closes, as on=valve\.outlet"
+    ):
+        fs.add(Cap(), on=pump)  # type: ignore[arg-type]
+
+
+def test_a_typed_tag_takes_a_side_and_a_default_name_takes_none():
+    """Check label_pos sets a tagged fitting's side and is refused without a tag."""
+    fs, vessel = _vessel_sheet()
+    point = fs.add(SamplePoint("AP-101", label_pos="left"), on=vessel.drain)
+    fs.route()
+    assert point.frame is not None and point.frame.label_pos == "left"
+    with pytest.raises(TypeError, match="give it a name to tag it"):
+        Cap(label_pos="left")

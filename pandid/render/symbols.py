@@ -4441,7 +4441,8 @@ _STEAM_TRAP = Symbol(
 # 24.22, 517) and the cap (item 24.24, X8153) are drawn to the rows'
 # construction; the plug and the hose connection are adapted from the
 # shapes "Plug" and "Hose Connection" in
-# scripts/vendor_data/drawio/piping.xml (Apache-2.0; see NOTICE).
+# scripts/vendor_data/drawio/piping.xml (Apache-2.0; see NOTICE). The
+# sample point is an open triangle pointing away from the line.
 
 #: Pipe drawn from the nozzle to the closure.
 END_NECK = 10.0
@@ -4457,6 +4458,9 @@ PLUG_SIDE = 6.25
 
 #: Height of the hose connection's mouth, and its depth.
 HOSE_MOUTH_H, HOSE_MOUTH_D = 12.5, 6.25
+
+#: Base of the sample point's triangle, and its depth to the apex.
+SAMPLE_BASE, SAMPLE_DEPTH = 15.0, 13.0
 
 # The closure at the detail weight, the neck at the pipe's.
 _DETAIL = 'fill="none" stroke="#111" stroke-width="1"'
@@ -4488,7 +4492,6 @@ def _end_fitting(variant: str, width: float, height: float, closure: str,
             f'{closure}</g>',
         width=width, height=height,
         ports={"inlet": (0.0, height / 2)},
-        label_pos="center",
         iso_reg=iso_reg,
     )
 
@@ -4522,6 +4525,11 @@ _PLUG = _end_fitting(
     "plug", END_NECK + PLUG_SIDE, PLUG_SIDE,
     f'<rect x="{END_NECK:g}" y="0" width="{PLUG_SIDE:g}" height="{PLUG_SIDE:g}" '
     f'fill="white" stroke="#111" stroke-width="1"/>')
+
+_SAMPLE_POINT = _end_fitting(
+    "sample_point", END_NECK + SAMPLE_DEPTH, SAMPLE_BASE,
+    f'<path d="M {END_NECK:g} 0 L {END_NECK + SAMPLE_DEPTH:g} {SAMPLE_BASE / 2:g} '
+    f'L {END_NECK:g} {SAMPLE_BASE:g} Z" {_DETAIL}/>')
 
 _HOSE_CONNECTION = _end_fitting(
     "hose_connection", END_NECK + HOSE_MOUTH_D, HOSE_MOUTH_H,
@@ -6538,11 +6546,12 @@ class SymbolRegistry:
         self.register("fitting", _STEAM_TRAP, "steam_trap")
 
     def _register_end_fittings(self):
-        """Register the blind flange, cap, plug and hose connection."""
+        """Register the blind flange, cap, plug, hose connection and sample point."""
         self.register("end_fitting", _BLIND_FLANGE, "blind_flange")
         self.register("end_fitting", _CAP, "cap")
         self.register("end_fitting", _PLUG, "plug")
         self.register("end_fitting", _HOSE_CONNECTION, "hose_connection")
+        self.register("end_fitting", _SAMPLE_POINT, "sample_point")
 
     def _register_check_valves(self):
         """Register the check valve forms of ISO 10628-2 group 22 and practice."""
