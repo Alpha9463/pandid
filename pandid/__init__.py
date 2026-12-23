@@ -92,7 +92,9 @@ Traps:
   point of a line; also "limit of supply", "tie-in" (number=) and
   "spec break" (before= and after= piping classes).
 - An end fitting closes a free nozzle or line end, given as on=:
-  fs.add(BlindFlange(), on=vessel.vent); also Cap, Plug and HoseConnection.
+  fs.add(BlindFlange(), on=vessel.vent); also Cap, Plug, HoseConnection
+  and SamplePoint. A sample off a running line is a Tee's branch through a
+  valve to a SamplePoint.
 - connect(..., tracing="steam", insulated=True, jacketed=True) draws a
   pipe traced, insulated or jacketed; insulation= is only the line
   number's code.

@@ -259,9 +259,35 @@ fs.add(Plug(), on=vessel.drain)
 fs.add(HoseConnection(), on=drain.outlet)
 ```
 
-With a free port as `on=`, a `BlindFlange`, `Cap`, `Plug` or
-`HoseConnection` closes that nozzle or line end and is drawn on it, reaching
-out of its face. The port then takes no line. An end fitting has no tag.
+With a free port as `on=`, a `BlindFlange`, `Cap`, `Plug`,
+`HoseConnection` or `SamplePoint` closes that nozzle or line end and is drawn
+on it, reaching out of its face. The port then takes no line. An end fitting
+has no tag.
+
+### Sample points
+
+```python
+from pandid import Feed, Flowsheet, Product, SamplePoint, ShellAndTubeExchanger, Tee, Valve
+
+fs = Flowsheet("Sampling")
+tee = fs.add(Tee())
+fs.connect(fs.add(Feed("Feed")).outlet, tee.inlet)
+fs.connect(tee.outlet, fs.add(Product("Product")).inlet)
+root = fs.add(Valve("HV-101"))
+fs.connect(tee.branch, root.inlet)
+cooler = fs.add(ShellAndTubeExchanger("SC-101", variant="coil_tube", description="Sample cooler"))
+fs.connect(root.outlet, cooler.tube_in)
+fs.connect(fs.add(Feed("CWS")).outlet, cooler.shell_in)
+fs.connect(cooler.shell_out, fs.add(Product("CWR")).inlet)
+outlet = fs.add(Valve("HV-102"))
+fs.connect(cooler.tube_out, outlet.inlet)
+fs.add(SamplePoint(), on=outlet.outlet)
+```
+
+A sample taken off a running line leaves it at a `Tee`: route the line
+through the tee and run the branch through a valve to a `SamplePoint`. A
+sample cooler is a coil exchanger, the sample in its tubes and cooling water
+in its shell.
 
 ### Automatic face selection
 
