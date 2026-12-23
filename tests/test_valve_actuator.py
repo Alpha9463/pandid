@@ -384,3 +384,27 @@ def test_a_body_the_class_cannot_draw_names_the_call_with_its_actuator():
     assert "Valve('FV-1', variant='three_way', actuator='diaphragm', fail='closed')" in str(
         caught.value
     )
+
+
+@pytest.mark.parametrize("actuator", ["piston", "motor", "", None, "pistn"])
+@pytest.mark.parametrize("name", [name for name in devices.__all__ if name.endswith("Valve")])
+def test_an_actuator_assigned_after_construction_is_refused(name, actuator):
+    """Check that the refusal leaves the valve alone and names only calls that build."""
+    valve = getattr(devices, name)("XV-1")
+    before = dict(vars(valve))
+    with pytest.raises(AttributeError, match="actuator is read-only") as caught:
+        setattr(valve, "actuator", actuator)
+    assert vars(valve) == before
+    names = {device: getattr(devices, device) for device in devices.__all__} | {"Valve": U.Valve}
+    calls = re.findall(r"\w+\('XV-1'[^)]*\)", str(caught.value))
+    assert bool(calls) == (actuator not in (None, "pistn"))
+    for call in calls:
+        assert eval(call, names).actuator_type == actuator
+
+
+def test_a_pressure_regulator_or_knife_valve_is_not_sent_to_an_actuator_it_refuses():
+    """Check the advice for the bodies that take no actuator, or not that one."""
+    with pytest.raises(AttributeError, match=r"takes no actuator.*MotorOperatedValve\('X'\)"):
+        setattr(devices.PressureRegulator("X"), "actuator", "motor")
+    with pytest.raises(AttributeError, match="without actuator="):
+        setattr(U.Valve("X", variant="knife"), "actuator", "handwheel")

@@ -17,6 +17,7 @@ from datetime import datetime
 from typing import NamedTuple, TYPE_CHECKING
 from xml.sax.saxutils import escape
 
+from pandid.layout.conflicts import boxes_overlap
 from pandid.package import frame as package_frame
 from pandid.portgeom import _flag_reference, _xform, port_point, symbol_to_box, unit_box
 from pandid.render.iso_parts import PART_STROKE as _PART_STROKE
@@ -33,14 +34,17 @@ from pandid.render.svg import (_DIAMOND_BALLOONS, _ENCLOSURE_STROKE,
                                _SIGNAL_DASH, _stream_rung, _TAP_DASH, TITLE,
                                fit_issue, HOP_R,
                                NUMBER_TYPE, PACKAGE_DASH, boundary_flag, diagram_plan,
-                               enclosure_shape, label_findings, package_labels,
+                               enclosure_shape, label_findings, label_over_balloon,
+                               package_labels,
                                draws_arrowheads, drawn_codes, flange_marks, impulse_tap,
                                quadrant_labels,
                                resolve_connections, sheet_connections,
                                stream_numbers, stream_polyline, tap_lines, tap_marks,
                                mark_box, tap_route)
-from pandid.render.symbols import (ARROWHEAD, _BODY_INK, STEM_FOOT, TRAP_BODY_D, TRAP_LEAD,
-                                   TRAP_W, actuator_art, closed_marking, default_registry,
+from pandid.render.symbols import (ARROWHEAD, _BODY_INK, _CAP_HEIGHT, STEM_FOOT, TRAP_BODY_D,
+                                   TRAP_LEAD,
+                                   TRAP_W, actuator_art, balloon_tag, closed_marking,
+                                   default_registry, diamond_lettering,
                                    fail_marking, overlay_boxes, wears_arrowhead)
 from pandid.render.weights import LineWeight
 from pandid.streams import PROCESS_KINDS, SIGNAL_KINDS as _SIGNAL_KINDS
@@ -753,10 +757,13 @@ class _Tags(NamedTuple):
         draws them and where draw.io writes them.
     blocks : dict
         ``id(unit)`` -> the label item of a balloon's function block.
+    boxes : dict
+        ``id(unit)`` -> its label's text and box.
     """
     at: dict
     plates: list
     blocks: dict
+    boxes: dict
 
 
 def _tag_pass(fs, joints: "str | None", direction: str) -> "_Tags":
@@ -781,13 +788,19 @@ def _tag_pass(fs, joints: "str | None", direction: str) -> "_Tags":
     at: dict = {}
     plates: list = []
     blocks: dict = {}
+    boxes: dict = {}
     for u, item, items in unit_tags(fs, joints, direction):
         block = label_box(u, item, items)
         plates += [b for b in (*map(_unit_label_box, items), block) if b is not None]
+        if block is not None:
+            # The capitals, inside the line boxes.
+            slack = (_LINE_BOX - _CAP_HEIGHT) / 2 * _TAG_TYPE
+            boxes[id(u)] = (" ".join(spot[5] for spot in items),
+                            (block[0], block[1] + slack, block[2], block[3] - slack))
         if item is not None and u.frame is not None:
             at[id(u)] = _tag_at(u, item)
         blocks.update((id(u), spot) for spot in items if spot[4] == "function")
-    return _Tags(at, plates, blocks)
+    return _Tags(at, plates, blocks, boxes)
 
 
 def _tag_at(u, tag) -> tuple:
@@ -1078,15 +1091,21 @@ class DrawioRenderer:
         body.extend(self._border(frame, border))
         body.extend(furniture)
         body.extend(self._packages(fs, fit))
-        # Then equipment, runs, taps and balloons.
+        # Then equipment, runs, taps and balloons, and last any unit whose
+        # tag meets a balloon.
         balloons: list[str] = []
+        over: list[str] = []
+        frames = [unit_box(u, u.frame) for u in fs.units if u.kind == "instrument"]
         for i, u in enumerate(fs.units):
-            (balloons if u.kind == "instrument" else body).extend(
-                self._vertex(u, i, fit, tags))
+            box = tags.boxes.get(id(u))
+            (balloons if u.kind == "instrument" else
+             over if box and any(boxes_overlap(box[1], b) for b in frames) else body
+             ).extend(self._vertex(u, i, fit, tags))
+        self._findings += label_over_balloon(fs, tags.boxes.values())
         body.extend(self._edges(fs, arrows, fit, tags, jump_direction, joints,
                                 crossing_style))
         body.extend(self._taps(fs, fit))
-        body.extend(balloons)
+        body.extend(balloons + over)
         # shortcut: draw.io keeps main's codes on a sheet with a stacked or wrapped
         # side label, whose box draw.io lays out; box those labels if that is common.
         codes = (quadrant_labels(fs, jump_direction) if self._loose_label
@@ -1394,22 +1413,28 @@ class DrawioRenderer:
         tuple[str, list[str], tuple[float, float]]
             HTML label, style keys and the ``(dx, dy)`` offset.
         """
-        from pandid.units import split_tag
-
         if u.kind == "instrument":
-            letters, number = split_tag(getattr(u, "type", "") or u.tag,
-                                        getattr(u, "number", "") or "")
+            letters, number = balloon_tag(u)
             display = getattr(u, "display", "field")
             diamond = getattr(u, "symbol_type", u.variant) in _DIAMOND_BALLOONS
-            # A diamond carries the number alone.
-            parts = [number or letters.upper()] if diamond else [letters.upper(), number]
-            parts = [part for part in parts if part]
+            parts = [part for part in (letters, number) if part]
             text = "<br>".join(_html_text(part) for part in parts)
             offset = (0.0, 0.0)
-            if display != "field" and diamond:
-                # The number sits under the bars, as on the sheet.
-                offset = (0.0, fit.length(8.0 if display == "subsidiary" else 7.0))
-            elif display != "field" and len(parts) > 1:
+            if diamond:
+                # Each line in its own box, at its size and height on the
+                # sheet.
+                lettered = diamond_lettering(u)
+                middles = [dy - _MIDDLE_LIFT * size for _part, dy, size, _bold in lettered] or [0.0]
+                pitch = fit.length(middles[-1] - middles[0]) or _line_box(fit.length(_TAG_TYPE))
+                text = "".join(
+                    f'<div style="font-size:{fmt(fit.length(size), 2)}px;'
+                    f'line-height:{fmt(pitch, 2)}px">{_html_text(part)}</div>'
+                    for part, _dy, size, _bold in lettered)
+                offset = (0.0, fit.length((middles[0] + middles[-1]) / 2))
+            elif display != "field" and len(parts) == 1:
+                # A single line keeps to its side of the bars.
+                offset = (0.0, fit.length(-10.0 if letters else 11.0))
+            elif display != "field" and parts:
                 # Letters above the bars and the number below, as on the
                 # sheet.
                 text = f'<div style="line-height:{fmt(fit.length(21.0), 2)}px">{text}</div>'
@@ -2620,6 +2645,10 @@ def _distribute(weights, total: float) -> list[float]:
 
 # Line box height as a multiple of font size.
 _LINE_BOX = 1.2
+
+# Height of the middle of a line of HTML text above the SVG middle
+# baseline, in ems.
+_MIDDLE_LIFT = 0.09
 
 
 def _line_box(size: float) -> float:

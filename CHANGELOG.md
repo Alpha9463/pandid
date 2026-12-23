@@ -198,6 +198,18 @@ These are removed in 0.4.0.
 - A loop with a `draw_as_recycle` line is always cut at that line, whatever order
   the sheet's units and lines are added in, so its units are laid out from the
   line's destination round to its source.
+- A round balloon with only a number draws it once, not twice, and in draw.io
+  a location bar no longer strikes through a lone number or letters.
+- A valve's tag or fail letters no longer blank out part of a balloon they meet,
+  or hide behind it in draw.io, and the overlap is reported as
+  `label-over-balloon`.
+- Assigning over a port, `pump.suction = feed.outlet`, is refused and points to
+  `fs.connect()`, where it connected nothing.
+- `valve.actuator = "piston"` and `tee.branch = "inlet"` after construction are
+  refused, saying what to build instead, where they were ignored.
+- A `sis`, `logic` or `interlock` balloon draws its letters over its number,
+  `PSLL` over `508`, in type sized to fit its diamond, where it drew the number
+  alone. `fs.add_instrument("508", variant="interlock")` draws a bare number.
 - A shared display's square in the field,
   `Instrument("FI", 301, variant="shared", display="field")`, is drawn without
   the central bar, and its spec reads back in the field.

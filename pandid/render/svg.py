@@ -17,8 +17,10 @@ from pandid.render import furniture as F
 from pandid.render.escape import escaped, fmt, ident
 from pandid.render.pipe_marks import pipe_marks
 from pandid.render.line_markers import MARKER_TYPE, line_markers
-from pandid.render.symbols import (ARROWHEAD, _STROKE, _TAG_TYPE, closed_marking,
-                                   default_registry, fail_marking, wears_arrowhead)
+from pandid.render.symbols import (ARROWHEAD, _CAP_BELOW, _CAP_HEIGHT, _STROKE,
+                                   _TAG_TYPE, balloon_tag, closed_marking,
+                                   default_registry, diamond_lettering, fail_marking,
+                                   wears_arrowhead)
 from pandid.render.weights import LineWeight, M
 from pandid.route_geometry import stream_polyline
 from pandid.streams import PROCESS_KINDS, SIGNAL_KINDS as _SIGNAL_KINDS
@@ -2545,6 +2547,59 @@ def _unit_label_box(item) -> "tuple[float, float, float, float] | None":
     return (rx, ry, rx + hw, ry + hh)
 
 
+def _label_ink(items) -> list:
+    """Return the text of each label item and the box of its capitals.
+
+    Parameters
+    ----------
+    items : list[tuple]
+        Label items as drawn.
+
+    Returns
+    -------
+    list[tuple]
+        ``(text, box)``, without a balloon's own function block.
+    """
+    out = []
+    for item in items:
+        box = _unit_label_box(item)
+        if box is None or item[4] == "function":
+            continue
+        cx, half = (box[0] + box[2]) / 2, F.text_width(item[5], _TAG_TYPE) / 2
+        foot = item[1] + (_CAP_BELOW * _TAG_TYPE if item[3] == "middle" else 0)
+        out.append((item[5], (cx - half, foot - _CAP_HEIGHT * _TAG_TYPE, cx + half, foot)))
+    return out
+
+
+def label_over_balloon(fs, labels) -> "list[Issue]":
+    """Return a warning for each label written over a balloon.
+
+    Parameters
+    ----------
+    fs : Flowsheet
+        Laid-out sheet.
+    labels : list[tuple]
+        ``(text, box)`` of each label.
+
+    Returns
+    -------
+    list[Issue]
+        ``label-over-balloon`` warnings.
+    """
+    out = []
+    for u in fs.units:
+        if u.kind != "instrument" or u.frame is None:
+            continue
+        shape = {"default": "circle", "interlock": "diamond"}.get(u.symbol_type, "box")
+        for text, box in labels:
+            if _shape_hits(shape, unit_box(u, u.frame), box):
+                out.append(Issue(
+                    "warning", "label-over-balloon",
+                    f"{text!r} is written over the balloon {u.tag}. Move {u.tag} clear, "
+                    f"with a larger offset= if it is attached"))
+    return out
+
+
 def _placed_box(u) -> "tuple[float, float]":
     """Return the size a unit's artwork is drawn into, before rotation.
 
@@ -4295,15 +4350,22 @@ class SvgRenderer:
         drawing.extend(self._draw_units(fs, balloons))
         drawing.extend(self._draw_streams(fs, jump_direction, unit_labels, arrows,
                                           plates, joints, crossing_style))
-        # Instruments go over the lines.
+        unit_labels += drawn_codes(fs, joints, jump_direction, plates)
+        # Instruments go over the lines, and over the halo of a label that
+        # meets one.
+        frames = [unit_box(u, u.frame) for u in fs.units if u.kind == "instrument"]
+        under = [box for item in unit_labels if item[4] != "function"
+                 for box in [_unit_label_box(item)]
+                 if box is not None and any(boxes_overlap(box, b) for b in frames)]
         drawing.extend(self._draw_taps(fs))
         if balloons:
             drawing.append('  <g id="instruments">')
+            drawing.extend(self._halo(box) for box in under)
             drawing.extend(balloons)
             drawing.append('  </g>')
         # Tags and quadrant codes go last, on halos, over every line.
-        drawing.extend(self._draw_unit_labels(
-            unit_labels + drawn_codes(fs, joints, jump_direction, plates)))
+        drawing.extend(self._draw_unit_labels(unit_labels, under))
+        self._findings += label_over_balloon(fs, _label_ink(unit_labels))
         fs.warnings = fs.warnings + self._findings
 
         # The debug overlay is drawn first, under the sheet's ink.
@@ -4703,8 +4765,6 @@ class SvgRenderer:
     def _draw_instrument_tag(self, u, x, y, u_width, u_height):
         """Return the balloon lettering: letters over loop number.
 
-        A diamond carries the number alone.
-
         Parameters
         ----------
         u : Instrument
@@ -4717,29 +4777,25 @@ class SvgRenderer:
         list[str]
             SVG ``<text>`` lines.
         """
-        from pandid.units import split_tag
-
         variant = getattr(u, "variant", "default")
-        tag = getattr(u, "tag", "") or u.name
-        top, bot = split_tag(getattr(u, "type", "") or tag, getattr(u, "number", "") or "")
+        top, bot = balloon_tag(u)
         cx, cy = x + u_width / 2, y + u_height / 2
         display = getattr(u, "display", "field")
         if getattr(u, "symbol_type", variant) in _DIAMOND_BALLOONS:
-            # The number goes in the lower half of the diamond, under the
-            # bars of a subsidiary display.
-            dy = 8 if display == "subsidiary" else 7
-            return [f'    <text x="{cx}" y="{cy + dy}" font-family="sans-serif" '
-                    f'font-size="11" text-anchor="middle" '
-                    f'dominant-baseline="middle">{escaped(bot or top.upper())}</text>']
-        if not top:
-            return [f'    <text x="{cx}" y="{cy}" font-family="sans-serif" '
-                    f'font-size="{_TAG_TYPE:g}" text-anchor="middle" '
-                    f'dominant-baseline="middle">{escaped(bot or top)}</text>']
+            return [f'    <text x="{cx}" y="{fmt(cy + dy, 2)}" font-family="sans-serif" '
+                    f'font-size="{size:g}" ' + 'font-weight="bold" ' * bold
+                    + f'text-anchor="middle" dominant-baseline="middle">{escaped(text)}</text>'
+                    for text, dy, size, bold in diamond_lettering(u)]
         # Letters above a location bar and the number below it.
         letters_dy, number_dy = (-10, 11) if display != "field" else (-4, 10)
+        if not top:
+            y = cy if display == "field" else cy + number_dy
+            return [f'    <text x="{cx}" y="{y}" font-family="sans-serif" '
+                    f'font-size="{_TAG_TYPE:g}" text-anchor="middle" '
+                    f'dominant-baseline="middle">{escaped(bot or top)}</text>']
         out = [f'    <text x="{cx}" y="{cy + letters_dy}" font-family="sans-serif" '
                f'font-size="{_TAG_TYPE:g}" font-weight="bold" text-anchor="middle" '
-               f'dominant-baseline="middle">{escaped(top.upper())}</text>']
+               f'dominant-baseline="middle">{escaped(top)}</text>']
         if bot:
             out.append(f'    <text x="{cx}" y="{cy + number_dy}" font-family="sans-serif" '
                        f'font-size="11" text-anchor="middle" '
@@ -5026,7 +5082,25 @@ class SvgRenderer:
                        else (u_width, plate[2] - plate[0]))
         return _step_aside(item, (face + along) / 2, ink, others)
 
-    def _draw_unit_labels(self, items):
+    @staticmethod
+    def _halo(box) -> str:
+        """Return a label's white halo.
+
+        Parameters
+        ----------
+        box : tuple[float, float, float, float]
+            Halo box.
+
+        Returns
+        -------
+        str
+            SVG ``<rect>`` line.
+        """
+        x0, y0, x1, y1 = box
+        return (f'    <rect x="{x0:.1f}" y="{y0:.1f}" width="{x1 - x0:.1f}" '
+                f'height="{y1 - y0:.1f}" fill="white" />')
+
+    def _draw_unit_labels(self, items, under=()):
         """Return the label pass: tags on white halos over the lines.
 
         A ``center`` label gets no halo.
@@ -5035,6 +5109,8 @@ class SvgRenderer:
         ----------
         items : list[tuple]
             Label items.
+        under : sequence of tuple, optional
+            Halos already drawn, under the balloons.
 
         Returns
         -------
@@ -5055,10 +5131,8 @@ class SvgRenderer:
                            f'font-size="{_FUNCTION_TYPE:g}" text-anchor="middle" '
                            f'dominant-baseline="middle">{escaped(text)}</text>')
                 continue
-            if box is not None:
-                rx, ry, rx1, ry1 = box
-                out.append(f'    <rect x="{rx:.1f}" y="{ry:.1f}" width="{rx1 - rx:.1f}" '
-                           f'height="{ry1 - ry:.1f}" fill="white" />')
+            if box is not None and box not in under:
+                out.append(self._halo(box))
             out.append(f'    <text x="{lx}" y="{ly}" font-family="sans-serif" '
                        f'font-size="{_TAG_TYPE:g}" text-anchor="{anchor}" '
                        f'dominant-baseline="{baseline}">{escaped(text)}</text>')

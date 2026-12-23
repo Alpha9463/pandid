@@ -1,6 +1,8 @@
 """Check instrument balloons: tags, attachment, placement and signal lines."""
 
+import html
 import math
+import re
 import warnings
 from collections.abc import Callable
 
@@ -109,11 +111,149 @@ def test_balloon_draws_bare_number_not_the_whole_tag():
     assert ">FT-303<" not in svg
 
 
-def test_interlock_square_carries_only_its_number():
+@pytest.mark.parametrize("variant", ["sis", "logic", "interlock"])
+@pytest.mark.parametrize("display", ["field", "central", "subsidiary"])
+@pytest.mark.parametrize(
+    "tag", ["Z-1", "I-12", "ZSL-701", "PSLL-508", "PDSHH-1204", "PSLL-1", "Z-10101", "508", "ESD"]
+)
+def test_a_diamond_letters_its_whole_tag_inside_its_outline(variant, display, tag):
+    """Check that a trip balloon draws its letters and number, each inside the diamond."""
+    from pandid.render.furniture import text_width
+
     fs = Flowsheet("i")
-    fs.add_instrument("I", 2, variant="logic")
-    svg = fs.to_svg()
-    assert ">2<" in svg and ">I<" not in svg
+    inst = fs.add(U.Instrument(tag, variant=variant, display=display)).pin(x=200, y=200)
+    fs.layout()
+    frame = frame_of(inst)
+    assert frame.w == frame.h == 40
+    cx, cy = frame.x + frame.w / 2, frame.y + frame.h / 2
+    drawn = re.findall(
+        r'<text x="([\d.]+)" y="([\d.]+)" [^>]*font-size="([\d.]+)"([^>]*)>([^<]+)</text>',
+        fs.to_svg(check=False),
+    )
+    lines = [(float(x), float(y), float(z), "bold" in b, t) for x, y, z, b, t in drawn]
+    wanted = [part for part in (inst.type, inst.number) if part]
+    assert [t for _, _, _, _, t in lines if t in wanted] == wanted
+    for x, y, size, bold, text in lines:
+        if text not in wanted:
+            continue
+        # The corners of the capitals, inside |x| + |y| = half the diagonal.
+        reach = max(abs(y - 0.46 * size - cy), abs(y + 0.26 * size - cy))
+        assert x == cx
+        assert text_width(text, size, bold) / 2 + reach < frame.w / 2 - 1
+        assert size >= 5.5
+
+
+@pytest.mark.parametrize("variant", ["default", "shared", "computer", "sis", "logic", "interlock"])
+@pytest.mark.parametrize("tag, side", [("508", 1), ("ESD", -1)])
+def test_a_lone_number_or_letters_clears_the_location_bar(variant, tag, side):
+    """Check that half a tag stays on its side of the bar in SVG and draw.io."""
+    fs = Flowsheet("i")
+    inst = fs.add(U.Instrument(tag, variant=variant, display="central")).pin(x=200, y=200)
+    fs.layout()
+    frame = frame_of(inst)
+    drawn = re.findall(rf'<text x="[\d.]+" y="([\d.]+)"[^>]*>{tag}<', fs.to_svg(check=False))
+    assert len(drawn) == 1
+    assert side * (float(drawn[0]) - frame.y - frame.h / 2) >= 4
+    offset = re.search(r'y="(-?[\d.]+)" as="offset"', fs.to_drawio(check=False))
+    assert offset and side * float(offset[1]) >= 4
+
+
+@pytest.mark.parametrize("variant", ["default", "sis"])
+def test_a_loop_number_set_later_is_drawn(variant):
+    """Check that a whole number assigned after construction is drawn, zero included."""
+    fs = Flowsheet("i")
+    inst = fs.add(U.Instrument("FT", 1, variant=variant))
+    setattr(inst, "number", 0)
+    assert ">0</text>" in fs.to_svg()
+    assert re.search(r">FT(<[^>]+>)+0\b|FT<br>0\b", html.unescape(fs.to_drawio()))
+
+
+def test_a_diamond_shrinks_only_the_lettering_that_needs_it():
+    """Check that a trip balloon keeps its box, and a typed ``width`` enlarges its letters."""
+
+    def lettered(tag, **box):
+        fs = Flowsheet("i")
+        inst = fs.add(U.Instrument(tag, variant="sis", **box))
+        svg = fs.to_svg()
+        sizes = re.findall(rf'font-size="([\d.]+)"[^>]*>(?:{inst.type}|{inst.number})<', svg)
+        return frame_of(inst).w, [float(size) for size in sizes]
+
+    assert lettered("Z-1") == lettered("KY-501") == (40, [12, 11])
+    width, sizes = lettered("PSLL-508")
+    assert width == 40 and 9 < sizes[1] < sizes[0] < 12
+    assert lettered("PSLL-508", width=60, height=60) == (60, [12, 11])
+
+
+def _balloon_under_a_valve(variant, display, offset, **position):
+    """Return a sheet with a balloon hung ``offset`` under a valve with position letters."""
+    fs = Flowsheet("i")
+    feed, out = fs.add(U.Feed("A")), fs.add(U.Product("B"))
+    valve = fs.add(U.Valve("XV-601", **position))
+    fs.connect(feed.outlet, valve.inlet)
+    fs.connect(valve.outlet, out.inlet)
+    hung = {"acting_on": valve, "face": "S", "variant": variant, "display": display}
+    fs.add_instrument("PSLL", 508, offset=offset, **hung)
+    return fs
+
+
+@pytest.mark.parametrize("variant", ["default", "shared", "computer", "sis", "logic", "interlock"])
+@pytest.mark.parametrize("display", ["field", "central", "subsidiary"])
+@pytest.mark.parametrize("letters", ["FC", "LO"])
+def test_no_label_background_covers_a_balloon(variant, display, letters):
+    """Check that a close balloon keeps its tag, and letters written over it are reported."""
+    position = {"FC": {"actuator": "piston", "fail": "closed"}, "LO": {"lock": "LO"}}[letters]
+    for offset in range(20, 35, 2):
+        fs = _balloon_under_a_valve(variant, display, offset, **position)
+        svg = fs.to_svg(check=False)
+        balloon = svg[svg.index('<g id="instruments">') :]
+        frame = frame_of(fs.units[-1])
+        after = balloon[balloon.index(">PSLL</text>") :]
+        for x, y, w, h in re.findall(
+            r'<rect x="([-\d.]+)" y="([-\d.]+)" width="([\d.]+)" height="([\d.]+)" fill="white"',
+            after,
+        ):
+            assert (
+                float(x) >= frame.x + frame.w
+                or float(x) + float(w) <= frame.x
+                or float(y) >= frame.y + frame.h
+                or float(y) + float(h) <= frame.y
+            )
+        assert f">{letters}</text>" in after
+        if offset == 26 and variant != "interlock":
+            [said] = [i.message for i in fs.warnings if i.code == "label-over-balloon"]
+            assert letters in said and "PSLL-508" in said and "offset=" in said
+    fs = _balloon_under_a_valve(variant, display, 45, **position)
+    fs.to_svg(check=False)
+    assert "label-over-balloon" not in {i.code for i in fs.warnings}
+
+
+def test_drawio_writes_a_label_over_the_balloon_it_meets():
+    """Check that draw.io letters a valve over a balloon, and reports it until moved."""
+
+    def export(offset):
+        fs = Flowsheet("i")
+        feed, out = fs.add(U.Feed("A")), fs.add(U.Product("B"))
+        valve = fs.add(U.Valve("XV-601", actuator="piston", fail="closed"))
+        fs.connect(feed.outlet, valve.inlet)
+        fs.connect(valve.outlet, out.inlet)
+        fs.add_instrument("PSLL", 508, near=valve, face="N", variant="sis", offset=offset)
+        xml = fs.to_drawio(check=False)
+        said = [i.message for i in fs.warnings if i.code == "label-over-balloon"]
+        return xml.index('id="u2"') > xml.index('id="u3"'), said
+
+    over, said = export(45)
+    assert over and len(said) == 1 and "'XV-601 FC'" in said[0] and "PSLL-508" in said[0]
+    assert export(65) == (False, [])
+
+
+def test_a_trip_balloon_keeps_its_letters_through_a_spec():
+    """Check that a spec carries a trip balloon's letters and draws the same sheet."""
+    fs = Flowsheet("i")
+    fs.add_instrument("PSLL", 508, variant="sis").pin(x=200, y=200)
+    spec = fs.to_dict()
+    assert spec["instruments"][0]["type"] == "PSLL"
+    assert fs.instrument_index()[0]["tag"] == "PSLL-508"
+    assert Flowsheet.from_dict(spec).to_svg() == fs.to_svg()
 
 
 @pytest.mark.parametrize("variant", ["sis", "interlock"])
@@ -122,7 +262,7 @@ def test_a_diamond_with_no_number_letters_in_capitals_in_both_backends(variant):
     fs = Flowsheet("i")
     fs.add(U.Instrument("is", variant=variant))
     assert ">IS</text>" in fs.to_svg()
-    assert 'value="IS"' in fs.to_drawio()
+    assert ">IS</div>" in html.unescape(fs.to_drawio())
 
 
 def test_the_two_trip_squares_are_the_two_isa_symbols_they_claim_to_be():
@@ -880,7 +1020,6 @@ def test_balloon_ports_have_no_face_of_their_own_but_equipment_nozzles_do():
 
 
 _BALLOON_TYPES = ("default", "shared", "computer", "sis", "logic", "interlock")
-_DIAMONDS = ("sis", "logic", "interlock")
 
 
 def _bars(svg: str) -> list[tuple[float, float, float, float]]:
@@ -933,15 +1072,17 @@ def test_a_barred_balloons_tag_clears_its_location_bar(variant, display):
     cy = frame.y + frame.h / 2
     band = [cy + y - sym.height / 2 for _, y, _, _ in _bars(sym.svg)]
 
-    ys = {
-        t: float(y)
-        for y, t in re.findall(r'<text x="[\d.]+" y="([\d.]+)"[^>]*>(LIC|101)</text>', svg)
+    drawn = {
+        t: (float(y), float(size))
+        for y, size, t in re.findall(
+            r'<text x="[\d.]+" y="([\d.]+)"[^>]*font-size="([\d.]+)"[^>]*>(LIC|101)</text>', svg
+        )
     }
-    # A diamond carries the number alone.
-    assert set(ys) == ({"101"} if variant in _DIAMONDS else {"LIC", "101"})
-    # 12pt letters and an 11pt number, centred on their baselines.
-    assert ys.get("LIC", 0) + 6 <= min(band), f"{inst.variant}: letters run into the bar"
-    assert ys["101"] - 5.5 >= max(band), f"{inst.variant}: number runs into the bar"
+    assert set(drawn) == {"LIC", "101"}
+    # Capitals reach 0.26 em below their middle and 0.46 em above it.
+    (upper, big), (lower, small) = drawn["LIC"], drawn["101"]
+    assert upper + 0.26 * big + 1 <= min(band), f"{inst.variant}: letters run into the bar"
+    assert lower - 0.46 * small - 1 >= max(band), f"{inst.variant}: number runs into the bar"
 
 
 def test_every_shared_display_balloon_carries_a_location_bar():
