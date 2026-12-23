@@ -884,6 +884,20 @@ def test_a_barred_balloon_exports_its_location_bars(variant, display):
         assert "line-height" in (tag.get("value") or "")
 
 
+@pytest.mark.parametrize("display", ["field", "central", "subsidiary"])
+def test_a_diamond_exports_its_lettering_at_the_sheets_sizes(display):
+    """Check that draw.io letters a long trip tag in the same font sizes as the sheet."""
+    fs = Flowsheet("i")
+    fs.add(units.Instrument("PDSHH", 1204, variant="sis", display=display))
+    sheet = re.findall(r'font-size="([\d.]+)"[^>]*>(PDSHH|1204)<', fs.to_svg(check=False))
+    lines = re.fullmatch(
+        _TWO_LINES.format("PDSHH", "1204"), _cells(fs, check=False)["u0"].get("value") or ""
+    )
+    assert lines is not None and [float(lines[1]), float(lines[3])] == [
+        float(size) for size, _ in sheet
+    ]
+
+
 def test_only_the_balloons_are_drawn_opaque():
     """Use opaque fill only for built-in balloon shapes."""
     from pandid.render.drawio import _APPROXIMATIONS as table

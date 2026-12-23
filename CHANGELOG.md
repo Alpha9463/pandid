@@ -197,6 +197,9 @@ These are removed in 0.4.0.
 
 - A round balloon with only a number draws it once, not twice, and in draw.io
   a location bar no longer strikes through a lone number or letters.
+- A valve's tag or fail letters no longer blank out part of a balloon they meet,
+  or hide behind it in draw.io, and the overlap is reported as
+  `label-over-balloon`.
 - Assigning over a port, `pump.suction = feed.outlet`, is refused and points to
   `fs.connect()`, where it connected nothing.
 - `valve.actuator = "piston"` and `tee.branch = "inlet"` after construction are

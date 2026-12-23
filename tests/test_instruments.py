@@ -113,7 +113,9 @@ def test_balloon_draws_bare_number_not_the_whole_tag():
 
 @pytest.mark.parametrize("variant", ["sis", "logic", "interlock"])
 @pytest.mark.parametrize("display", ["field", "central", "subsidiary"])
-@pytest.mark.parametrize("tag", ["Z-1", "I-12", "ZSL-701", "PSLL-508", "PDSHH-1204", "508", "ESD"])
+@pytest.mark.parametrize(
+    "tag", ["Z-1", "I-12", "ZSL-701", "PSLL-508", "PDSHH-1204", "PSLL-1", "Z-10101", "508", "ESD"]
+)
 def test_a_diamond_letters_its_whole_tag_inside_its_outline(variant, display, tag):
     """Check that a trip balloon draws its letters and number, each inside the diamond."""
     from pandid.render.furniture import text_width
@@ -135,7 +137,7 @@ def test_a_diamond_letters_its_whole_tag_inside_its_outline(variant, display, ta
         if text not in wanted:
             continue
         # The corners of the capitals, inside |x| + |y| = half the diagonal.
-        reach = max(cy - (y - 0.46 * size), y + 0.26 * size - cy)
+        reach = max(abs(y - 0.46 * size - cy), abs(y + 0.26 * size - cy))
         assert x == cx
         assert text_width(text, size, bold) / 2 + reach < frame.w / 2 - 1
         assert size >= 5.5
@@ -180,6 +182,68 @@ def test_a_diamond_shrinks_only_the_lettering_that_needs_it():
     width, sizes = lettered("PSLL-508")
     assert width == 40 and 9 < sizes[1] < sizes[0] < 12
     assert lettered("PSLL-508", width=60, height=60) == (60, [12, 11])
+
+
+def _balloon_under_a_valve(variant, display, offset, **position):
+    """Return a sheet with a balloon hung ``offset`` under a valve with position letters."""
+    fs = Flowsheet("i")
+    feed, out = fs.add(U.Feed("A")), fs.add(U.Product("B"))
+    valve = fs.add(U.Valve("XV-601", **position))
+    fs.connect(feed.outlet, valve.inlet)
+    fs.connect(valve.outlet, out.inlet)
+    hung = {"acting_on": valve, "face": "S", "variant": variant, "display": display}
+    fs.add_instrument("PSLL", 508, offset=offset, **hung)
+    return fs
+
+
+@pytest.mark.parametrize("variant", ["default", "shared", "computer", "sis", "logic", "interlock"])
+@pytest.mark.parametrize("display", ["field", "central", "subsidiary"])
+@pytest.mark.parametrize("letters", ["FC", "LO"])
+def test_no_label_background_covers_a_balloon(variant, display, letters):
+    """Check that a close balloon keeps its tag, and letters written over it are reported."""
+    position = {"FC": {"actuator": "piston", "fail": "closed"}, "LO": {"lock": "LO"}}[letters]
+    for offset in range(20, 35, 2):
+        fs = _balloon_under_a_valve(variant, display, offset, **position)
+        svg = fs.to_svg(check=False)
+        balloon = svg[svg.index('<g id="instruments">') :]
+        frame = frame_of(fs.units[-1])
+        after = balloon[balloon.index(">PSLL</text>") :]
+        for x, y, w, h in re.findall(
+            r'<rect x="([-\d.]+)" y="([-\d.]+)" width="([\d.]+)" height="([\d.]+)" fill="white"',
+            after,
+        ):
+            assert (
+                float(x) >= frame.x + frame.w
+                or float(x) + float(w) <= frame.x
+                or float(y) >= frame.y + frame.h
+                or float(y) + float(h) <= frame.y
+            )
+        assert f">{letters}</text>" in after
+        if offset == 26 and variant != "interlock":
+            [said] = [i.message for i in fs.warnings if i.code == "label-over-balloon"]
+            assert letters in said and "PSLL-508" in said and "offset=" in said
+    fs = _balloon_under_a_valve(variant, display, 45, **position)
+    fs.to_svg(check=False)
+    assert "label-over-balloon" not in {i.code for i in fs.warnings}
+
+
+def test_drawio_writes_a_label_over_the_balloon_it_meets():
+    """Check that draw.io letters a valve over a balloon, and reports it until moved."""
+
+    def export(offset):
+        fs = Flowsheet("i")
+        feed, out = fs.add(U.Feed("A")), fs.add(U.Product("B"))
+        valve = fs.add(U.Valve("XV-601", actuator="piston", fail="closed"))
+        fs.connect(feed.outlet, valve.inlet)
+        fs.connect(valve.outlet, out.inlet)
+        fs.add_instrument("PSLL", 508, near=valve, face="N", variant="sis", offset=offset)
+        xml = fs.to_drawio(check=False)
+        said = [i.message for i in fs.warnings if i.code == "label-over-balloon"]
+        return xml.index('id="u2"') > xml.index('id="u3"'), said
+
+    over, said = export(45)
+    assert over and len(said) == 1 and "'XV-601 FC'" in said[0] and "PSLL-508" in said[0]
+    assert export(65) == (False, [])
 
 
 def test_a_trip_balloon_keeps_its_letters_through_a_spec():

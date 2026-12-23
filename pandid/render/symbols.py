@@ -1211,9 +1211,11 @@ def diamond_lettering(unit) -> "list[tuple[str, float, float, bool]]":
 
     if clear is None and len(lines) == 2:
         # Both lines take one scale, and the pair moves up or down until
-        # each is inside the diamond.
-        upper, lower = (half + _CAP_HEIGHT * size for _text, size, _bold, half in lines)
-        scale = min(1.0, (2 * reach - leading) / (upper + lower))
+        # all four corners of each are inside the diamond.
+        (inner, upper), (nearer, lower) = ((half, half + _CAP_HEIGHT * size)
+                                           for _text, size, _bold, half in lines)
+        scale = min(1.0, (2 * reach - leading) / (upper + lower),
+                    2 * reach / (upper + inner), 2 * reach / (lower + nearer))
         base = max(scale * upper - reach,
                    min(baseline, reach - leading - scale * lower))
         above, below = fitted(_TAG_TYPE, scale), fitted(_LOOP_TYPE, scale)
