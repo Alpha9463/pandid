@@ -386,20 +386,25 @@ def test_a_body_the_class_cannot_draw_names_the_call_with_its_actuator():
     )
 
 
-@pytest.mark.parametrize("actuator", ["piston", "", None])
-def test_an_actuator_assigned_after_construction_is_refused(actuator):
-    """Check that assigning an actuator is refused and leaves the valve and its port alone."""
-    valve = U.Valve("XV-1", actuator="diaphragm")
-    port, before = valve.actuator, dict(vars(valve))
-    with pytest.raises(AttributeError, match=f"Build a new Valve with actuator={actuator!r}"):
+@pytest.mark.parametrize("actuator", ["piston", "motor", "", None, "pistn"])
+@pytest.mark.parametrize("name", [name for name in devices.__all__ if name.endswith("Valve")])
+def test_an_actuator_assigned_after_construction_is_refused(name, actuator):
+    """Check that the refusal leaves the valve alone and names only calls that build."""
+    valve = getattr(devices, name)("XV-1")
+    before = dict(vars(valve))
+    with pytest.raises(AttributeError, match="actuator is read-only") as caught:
         setattr(valve, "actuator", actuator)
     assert vars(valve) == before
-    assert valve.actuator is port is valve.ports["actuator"]
-    assert valve.actuator_type == "diaphragm"
+    names = {device: getattr(devices, device) for device in devices.__all__} | {"Valve": U.Valve}
+    calls = re.findall(r"\w+\('XV-1'[^)]*\)", str(caught.value))
+    assert bool(calls) == (actuator not in (None, "pistn"))
+    for call in calls:
+        assert eval(call, names).actuator_type == actuator
 
 
-def test_a_device_with_its_own_actuator_names_the_class_that_takes_another():
-    """Check that a control valve's refusal gives a call that builds."""
-    with pytest.raises(AttributeError, match="Build a new Valve with actuator='piston'"):
-        setattr(devices.ControlValve("CV-1"), "actuator", "piston")
-    assert U.Valve("CV-1", actuator="piston").actuator_type == "piston"
+def test_a_pressure_regulator_or_knife_valve_is_not_sent_to_an_actuator_it_refuses():
+    """Check the advice for the bodies that take no actuator, or not that one."""
+    with pytest.raises(AttributeError, match=r"takes no actuator.*MotorOperatedValve\('X'\)"):
+        setattr(devices.PressureRegulator("X"), "actuator", "motor")
+    with pytest.raises(AttributeError, match="without actuator="):
+        setattr(U.Valve("X", variant="knife"), "actuator", "handwheel")

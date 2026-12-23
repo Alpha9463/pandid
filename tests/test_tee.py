@@ -361,8 +361,10 @@ def test_the_branch_option_cannot_be_assigned():
     """Check that assigning ``branch`` is refused and keeps the branch nozzle."""
     tee = units.Tee("T-1")
     port = tee.branch
-    with pytest.raises(AttributeError, match="Build a new Tee with branch='inlet'"):
+    with pytest.raises(AttributeError, match="Build a new Tee with branch='inlet' instead"):
         setattr(tee, "branch", "inlet")
+    with pytest.raises(AttributeError, match="with branch='outlet' or branch='inlet' instead"):
+        setattr(tee, "branch", None)
     assert tee.branch is port and tee.branch_direction == "outlet"
 
 

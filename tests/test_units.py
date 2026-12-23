@@ -42,6 +42,8 @@ def test_a_port_cannot_be_assigned():
     for unit, name in ((pump, "suction"), (valve, "actuator")):
         with pytest.raises(AttributeError, match=rf"{name} is a port.*fs\.connect\(\)"):
             setattr(unit, name, feed.outlet)
+        with pytest.raises(AttributeError, match=f"{name} is a port"):
+            setattr(unit, name, next(p for n, p in unit.ports.items() if n != name))
     assert pump.suction is suction and valve.actuator is actuator
 
 
