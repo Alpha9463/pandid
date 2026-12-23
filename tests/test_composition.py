@@ -1094,6 +1094,9 @@ _NUMBERED_WHOLE_DRAWINGS = {
     "kneader/default": "X8134",
     # Group 24, item 24.15: the steam trap.
     "fitting/steam_trap": "2181",
+    # Group 24, items 24.22 and 24.24: the blind flange and the cap.
+    "end_fitting/blind_flange": "517",
+    "end_fitting/cap": "X8153",
     # Group 22, CHECK VALVE.
     "valve/lift_check": "X2113",
     "valve/swing_check": "X8078",

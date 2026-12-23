@@ -1670,7 +1670,10 @@ def place_mounted(fs: Flowsheet, runs: list[MountedRun]) -> None:
     members = {unit for run in laid for element in run.elements for unit in _members(element)}
     hangs = hung(fs)
     drivers = [hang.end.owner for hang in hangs]
-    retained = [unit for unit in process_units(fs) if unit not in members and unit not in drivers]
+    # A fitting closing an end is drawn on it, not placed.
+    # shortcut: no pad keeps room for its reach (16.25 at most, inside every gap); reserve one if a fitting lands on a neighbour.
+    retained = [unit for unit in process_units(fs) if unit not in members and unit not in drivers
+                and getattr(unit, "on", None) is None]
     shown = set(retained)
     loose = [a for a in fs._station_assemblies if not members.intersection(a.station.members)]
     inside = {id(segment) for run in laid for segment in run.segments}

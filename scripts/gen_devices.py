@@ -399,6 +399,26 @@ DEVICES = {
     :meth:`~pandid.flowsheet.Flowsheet.add_instrument`.
 """),
 
+    # --- End fittings -------------------------------------------------
+    ("end_fitting", "blind_flange"): ("BlindFlange", """Blind flange: a flange bolted shut on a nozzle or a line's end.
+
+    ISO 10628-2 item 24.22. Put it on the end it closes:
+    ``fs.add(BlindFlange(), on=vessel.in_2)``.
+"""),
+    ("end_fitting", "cap"): ("Cap", """Cap: a pipe end closed by a cap.
+
+    ISO 10628-2 item 24.24. Put it on the end it closes:
+    ``fs.add(Cap(), on=valve.outlet)``.
+"""),
+    ("end_fitting", "plug"): ("Plug", """Plug: a threaded plug in a nozzle or a valve's outlet.
+
+    Put it on the end it closes: ``fs.add(Plug(), on=drain.outlet)``.
+"""),
+    ("end_fitting", "hose_connection"): ("HoseConnection", """Hose connection: a coupling at a line's end that a hose is joined to.
+
+    Put it on the line's end: ``fs.add(HoseConnection(), on=valve.outlet)``.
+"""),
+
     # --- Reactors -----------------------------------------------------
     ("reactor", "default"): ("StirredTankReactor", """Stirred-tank reactor: a charge vessel with a top agitator.
 

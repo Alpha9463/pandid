@@ -4320,6 +4320,99 @@ _STEAM_TRAP = Symbol(
 )
 
 
+# End fittings, each drawn west to east from the nozzle it closes: a
+# neck of pipe, then the closure. The blind flange (ISO 10628-2 item
+# 24.22, 517) and the cap (item 24.24, X8153) are drawn to the rows'
+# construction; the plug and the hose connection are adapted from the
+# shapes "Plug" and "Hose Connection" in
+# scripts/vendor_data/drawio/piping.xml (Apache-2.0; see NOTICE).
+
+#: Pipe drawn from the nozzle to the closure.
+END_NECK = 10.0
+
+#: Height of each face of the blind flange, and the gap between them.
+BLIND_FLANGE_H, BLIND_FLANGE_GAP = 12.5, 5.0
+
+#: Height of the cap's face.
+CAP_H = 12.5
+
+#: Side of the plug.
+PLUG_SIDE = 6.25
+
+#: Height of the hose connection's mouth, and its depth.
+HOSE_MOUTH_H, HOSE_MOUTH_D = 12.5, 6.25
+
+# The closure at the detail weight, the neck at the pipe's.
+_DETAIL = 'fill="none" stroke="#111" stroke-width="1"'
+
+
+def _end_fitting(variant: str, width: float, height: float, closure: str,
+                 iso_reg: str = "") -> Symbol:
+    """Return an end fitting: a neck at mid-height, then its closure.
+
+    Parameters
+    ----------
+    variant : str
+        Variant, for the definition's id.
+    width, height : float
+        Box.
+    closure : str
+        SVG of the closure.
+    iso_reg : str, default=""
+        ISO registration number of the drawing, or empty.
+
+    Returns
+    -------
+    Symbol
+        The fitting, its ``inlet`` at the neck's start.
+    """
+    return Symbol(
+        svg=f'<g id="sym_end_fitting_{variant}">'
+            f'<line x1="0" y1="{height / 2:g}" x2="{END_NECK:g}" y2="{height / 2:g}" {_INK}/>'
+            f'{closure}</g>',
+        width=width, height=height,
+        ports={"inlet": (0.0, height / 2)},
+        label_pos="center",
+        iso_reg=iso_reg,
+    )
+
+
+def _face(x: float, height: float) -> str:
+    """Return a flange or cap face across the neck's end.
+
+    Parameters
+    ----------
+    x : float
+        Where the face stands.
+    height : float
+        Its height, the box's.
+
+    Returns
+    -------
+    str
+        SVG line.
+    """
+    return f'<line x1="{x:g}" y1="0" x2="{x:g}" y2="{height:g}" {_DETAIL}/>'
+
+
+_BLIND_FLANGE = _end_fitting(
+    "blind_flange", END_NECK + BLIND_FLANGE_GAP, BLIND_FLANGE_H,
+    _face(END_NECK, BLIND_FLANGE_H) + _face(END_NECK + BLIND_FLANGE_GAP, BLIND_FLANGE_H),
+    "517")
+
+_CAP = _end_fitting("cap", END_NECK, CAP_H, _face(END_NECK, CAP_H), "X8153")
+
+_PLUG = _end_fitting(
+    "plug", END_NECK + PLUG_SIDE, PLUG_SIDE,
+    f'<rect x="{END_NECK:g}" y="0" width="{PLUG_SIDE:g}" height="{PLUG_SIDE:g}" '
+    f'fill="white" stroke="#111" stroke-width="1"/>')
+
+_HOSE_CONNECTION = _end_fitting(
+    "hose_connection", END_NECK + HOSE_MOUTH_D, HOSE_MOUTH_H,
+    f'<path d="M {END_NECK + HOSE_MOUTH_D:g} 0 L {END_NECK:g} 0 L {END_NECK:g} {HOSE_MOUTH_H:g} '
+    f'L {END_NECK + HOSE_MOUTH_D:g} {HOSE_MOUTH_H:g}" {_DETAIL}/>')
+
+
 # Check valves of ISO 10628-2 group 22 and the forms practice draws, on
 # the 24.5 x 15 body of the other valves, the check dot centred on the
 # body's inlet-side top corner.
@@ -6288,6 +6381,7 @@ class SymbolRegistry:
         self.register("diesel_engine", _DIESEL_ENGINE)
         self._register_kilns()
         self._register_steam_trap()
+        self._register_end_fittings()
         self._register_flow_elements()
         self._register_check_valves()
         self._register_fans()
@@ -6326,6 +6420,13 @@ class SymbolRegistry:
     def _register_steam_trap(self):
         """Register the steam trap, ISO 10628-2 item 24.15 (2181)."""
         self.register("fitting", _STEAM_TRAP, "steam_trap")
+
+    def _register_end_fittings(self):
+        """Register the blind flange, cap, plug and hose connection."""
+        self.register("end_fitting", _BLIND_FLANGE, "blind_flange")
+        self.register("end_fitting", _CAP, "cap")
+        self.register("end_fitting", _PLUG, "plug")
+        self.register("end_fitting", _HOSE_CONNECTION, "hose_connection")
 
     def _register_check_valves(self):
         """Register the check valve forms of ISO 10628-2 group 22 and practice."""

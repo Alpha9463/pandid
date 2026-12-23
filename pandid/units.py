@@ -60,6 +60,7 @@ __all__ = [
     "Tee",
     "Reducer",
     "Fitting",
+    "EndFitting",
     "Ejector",
     "Vent",
     "Funnel",
@@ -453,7 +454,7 @@ class Unit:
         self._mirror_stated = False
         # Axes pinned to a port rather than the corner: {"y": "inlet"}.
         self._pin_ports: dict[str, str] = {}
-        self.frame: Frame | None = None  # resolved; set only by layout
+        self._frame: Frame | None = None  # resolved; set only by layout
         self._port_faces: dict[str, str] = {}  # port name -> face
         for spec in self._declared_ports():
             self._add_port(*spec)
@@ -517,6 +518,28 @@ class Unit:
             _recompose(self, old)
         if name in _LAYOUT_INPUTS:
             self._invalidate_layout()
+
+    @property
+    def frame(self) -> Frame | None:
+        """Return the resolved geometry.
+
+        Returns
+        -------
+        Frame or None
+            Geometry set by layout, or ``None`` before it.
+        """
+        return self._frame
+
+    @frame.setter
+    def frame(self, value: Frame | None) -> None:
+        """Set the resolved geometry.
+
+        Parameters
+        ----------
+        value : Frame or None
+            Geometry, or ``None`` to forget it.
+        """
+        self._frame = value
 
     @property
     def tag(self) -> str:
@@ -3574,6 +3597,148 @@ class Fitting(_NormallyPositioned):
                 f"positions are: {', '.join(drawn)}. Use a valve if what closes the "
                 f"line is a valve."
             )
+
+
+class EndFitting(Unit):
+    """Fitting that closes a free nozzle or the free end of a line.
+
+    The variant picks the closure: ``cap`` (the default; ISO 10628-2
+    item 24.24), ``blind_flange`` (item 24.22), ``plug`` and
+    ``hose_connection``. Put it on the end it closes with
+    ``fs.add(Cap(), on=valve.outlet)``; it is drawn there, its neck
+    leaving the nozzle. An end fitting has no tag.
+
+    Parameters
+    ----------
+    name : str, default=""
+        Flowsheet name; the variant in capitals when empty.
+    variant : str, default="default"
+        Drawing variant.
+    **options
+        ``width``, ``height`` or ``description``, as for :class:`Unit`.
+
+    Attributes
+    ----------
+    on : Port or None
+        The nozzle or line end the fitting closes.
+
+    Raises
+    ------
+    TypeError
+        If ``label_pos`` is given.
+    """
+
+    inlet: Port
+
+    kind = "end_fitting"
+    PORTS = [("inlet", "inlet", "process")]
+    VARIANT_ALIASES = {"default": "cap"}
+
+    def __init__(  # numpydoc ignore=GL08
+        self,
+        name: str = "",
+        variant: str = "default",
+        **options: Unpack[_UnitOptions],
+    ):
+        if "label_pos" in options:
+            raise TypeError(f"{name or variant}: an end fitting has no tag, so it takes no "
+                            f"label_pos")
+        super().__init__(name or self.VARIANT_ALIASES.get(variant, variant).upper(),
+                         variant=variant, **options)
+        self.on: Port | None = None
+
+    @property
+    def frame(self) -> Frame | None:
+        """Return the fitting's geometry, on the end it closes once placed.
+
+        Returns
+        -------
+        Frame or None
+            Geometry at the closed end, else as set by layout.
+        """
+        if self.on is None:
+            return self._frame
+        host = self.on.owner.frame
+        if host is None:
+            return None
+        from pandid.portgeom import seated_frame
+
+        return seated_frame(self, self.on, host)
+
+    @frame.setter
+    def frame(self, value: Frame | None) -> None:
+        """Set the geometry used while the fitting closes no end.
+
+        Parameters
+        ----------
+        value : Frame or None
+            Geometry, or ``None`` to forget it.
+        """
+        self._frame = value
+
+    @property
+    def tag(self) -> str:
+        """Return ``""``; an end fitting is never labelled.
+
+        Returns
+        -------
+        str
+            Empty string.
+        """
+        return ""
+
+    def repeats(self, other: "Unit") -> bool:
+        """Return whether ``other``, of the same name, is an end fitting.
+
+        Parameters
+        ----------
+        other : Unit
+            Unit with the same name.
+
+        Returns
+        -------
+        bool
+            Whether ``other`` is an :class:`EndFitting`.
+        """
+        return isinstance(other, EndFitting)
+
+
+def _closer(port: Port) -> "EndFitting | None":
+    """Return the end fitting that closes a port, or the one it is.
+
+    Parameters
+    ----------
+    port : Port
+        Port to check.
+
+    Returns
+    -------
+    EndFitting or None
+        Fitting on the port or owning it.
+    """
+    owner = port.owner
+    if isinstance(owner, EndFitting):
+        return owner
+    fs = owner.flowsheet
+    return None if fs is None else next(
+        (u for u in fs.units if isinstance(u, EndFitting) and u.on is port), None)
+
+
+def _seated(a: Unit, b: Unit) -> bool:
+    """Return whether one unit is an end fitting closing a port of the other.
+
+    Parameters
+    ----------
+    a, b : Unit
+        Units to check.
+
+    Returns
+    -------
+    bool
+        Whether either closes a port of the other.
+    """
+    return any(isinstance(x, EndFitting) and x.on is not None and x.on.owner is y
+               for x, y in ((a, b), (b, a)))
 
 
 class Ejector(Unit):

@@ -229,6 +229,8 @@ def analyze_conflicts(fs: Flowsheet) -> tuple[Conflict, ...]:
     tuple[Conflict, ...]
         Every conflict, in sorted order.
     """
+    from pandid.units import _seated
+
     index_by_id = {id(unit): index for index, unit in enumerate(fs.units)}
     hosts = [getattr(unit, "host", None) for unit in fs.units]
     boxes = [
@@ -239,7 +241,8 @@ def analyze_conflicts(fs: Flowsheet) -> tuple[Conflict, ...]:
     conflicts: set[Conflict] = set()
     for position, (first, first_box) in enumerate(boxes):
         for second, second_box in boxes[position + 1 :]:
-            if boxes_overlap(first_box, second_box, -_BODY_TOL):
+            if (boxes_overlap(first_box, second_box, -_BODY_TOL)
+                    and not _seated(fs.units[first], fs.units[second])):
                 conflicts.add(Conflict("unit-overlap", units=(first, second)))
 
     for stream_index, stream in enumerate(fs.streams):

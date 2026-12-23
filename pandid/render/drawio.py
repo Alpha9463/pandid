@@ -505,6 +505,8 @@ OWN_OUTLINE = frozenset({
     ("membrane", "default"), ("membrane", "ro"), ("membrane", "nf"), ("membrane", "uf"),
     ("membrane", "mf"), ("pig_trap", "launcher"), ("pig_trap", "receiver"),
     ("separator", "boot"), ("separator", "three_phase"),
+    ("end_fitting", "blind_flange"), ("end_fitting", "cap"), ("end_fitting", "plug"),
+    ("end_fitting", "hose_connection"),
 })
 
 # The built-in drawn for each symbol with no draw.io stencil, and what
