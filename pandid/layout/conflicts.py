@@ -113,6 +113,44 @@ def segment_crosses_box(
     return lo < hi
 
 
+def bounds(points: Sequence[tuple[float, float]]) -> tuple[float, float, float, float]:
+    """Return the box around a polyline.
+
+    Parameters
+    ----------
+    points : Sequence[tuple[float, float]]
+        Polyline points, at least one.
+
+    Returns
+    -------
+    tuple[float, float, float, float]
+        Box as left, top, right, bottom.
+    """
+    xs, ys = zip(*points)
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def polyline_crosses_box(
+    points: Sequence[tuple[float, float]], box: tuple[float, float, float, float]
+) -> bool:
+    """Return whether any segment of a polyline enters a box interior.
+
+    Parameters
+    ----------
+    points : Sequence[tuple[float, float]]
+        Polyline points.
+    box : tuple[float, float, float, float]
+        Box as left, top, right, bottom.
+
+    Returns
+    -------
+    bool
+        True if :func:`segment_crosses_box` holds for any segment.
+    """
+    return (len(points) > 1 and boxes_overlap(bounds(points), box)
+            and any(segment_crosses_box(a, b, box) for a, b in zip(points, points[1:])))
+
+
 def _same_point(a: tuple[float, float], b: tuple[float, float]) -> bool:
     """Return whether two points match within tolerance.
 

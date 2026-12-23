@@ -12,7 +12,8 @@ from string import Formatter
 from typing import TYPE_CHECKING
 
 from pandid._checks import suggest
-from pandid.layout.conflicts import _BODY_TOL, _SQUARE_TOL, boxes_overlap, segment_crosses_box
+from pandid.layout.conflicts import (_BODY_TOL, _SQUARE_TOL, bounds, boxes_overlap,
+                                     polyline_crosses_box, segment_crosses_box)
 from pandid.portgeom import COMPASS
 from pandid.routing.visibility import EDGE_TOL as _EDGE_TOL
 
@@ -1656,19 +1657,20 @@ def geometry_issues(fs: "Flowsheet", *, arrows: bool = True,
             sp, dp = src.point, dst.point
             pts = [sp] + list(s.route.waypoints) + [dp]
 
+            # Units within twice _EDGE_TOL of the line, less its ends and balloons.
+            around = bounds(pts)
+            close = [(u, box) for u, box, host in hosted
+                     if boxes_overlap(around, box, 2 * _EDGE_TOL)
+                     and not (u is src_u or u is dst_u or host is s)]
             for k in range(len(pts) - 1):
-                for u, box, host in hosted:
-                    if u is src_u or u is dst_u or host is s:
-                        continue  # the stream's ends and balloons
+                for u, box in close:
                     if segment_crosses_box(pts[k], pts[k + 1], box):
                         warnings.append(Issue("warning", "route-crosses-unit",
                                               f"stream {s.name} crosses {u.name}"))
                         break
 
             # Soft: a route drawn on the edge of a unit's box.
-            for u, box, host in hosted:
-                if u is src_u or u is dst_u or host is s:
-                    continue
+            for u, box in close:
                 if any(_along_edge(a, b, box) for a, b in zip(pts, pts[1:])):
                     warnings.append(Issue(
                         "warning", "route-along-unit",
@@ -1733,7 +1735,7 @@ def geometry_issues(fs: "Flowsheet", *, arrows: bool = True,
             for u, box, _ in hosted:
                 if u is inst or u is getattr(inst, "host", None):
                     continue
-                if any(segment_crosses_box(a, b, box) for a, b in zip(route, route[1:])):
+                if polyline_crosses_box(route, box):
                     warnings.append(Issue(
                         "warning", "tap-crosses-unit",
                         f"{inst.name}'s tap line is drawn through {u.name}. "
