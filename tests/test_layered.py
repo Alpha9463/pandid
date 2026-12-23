@@ -635,9 +635,9 @@ def test_a_y_pin_elsewhere_moves_only_the_units_level_with_it(by: float) -> None
 
 
 def test_a_second_y_pin_where_a_unit_is_drawn_moves_nothing() -> None:
-    pins = {"P-1": _drawn(_column_sheet, {})["P-1"].y + 100.0}
+    pins = {"Feed": _drawn(_column_sheet, {})["Feed"].y + 100.0}
     before = _drawn(_column_sheet, pins)
-    for name in ("D-1", "Bottoms"):
+    for name in before.keys() - pins:
         assert not _moved(before, _drawn(_column_sheet, {**pins, name: before[name].y})), name
 
 
