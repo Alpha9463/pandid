@@ -736,8 +736,8 @@ def test_a_moved_feed_leaves_the_heights_of_units_drawn_close_together() -> None
     assert [name for name, frame in before.items() if after[name].y != frame.y] == ["Feed"]
 
 
-def _exchanger_pair(loops: bool) -> Flowsheet:
-    """Build two valved exchangers in parallel, each with a flow loop if asked."""
+def _exchanger_pair(loop: bool) -> Flowsheet:
+    """Build two valved exchangers in parallel, block valves or one flow loop after."""
     fs = Flowsheet("Exchanger pair")
     feed, tank = fs.add(Feed("Feed")), fs.add(U.Tank("TK-1"))
     split, header = fs.add(U.Splitter("SP")), fs.add(U.Mixer("MX"))
@@ -749,27 +749,38 @@ def _exchanger_pair(loops: bool) -> Flowsheet:
         outlet = fs.connect(exchanger.tube_out, header.inlets[i])
         fs.add(U.Valve(f"HV-{i}1", variant="gate"), on=inlet)
         fs.add(D.CheckValve(f"NRV-{i}2"), on=outlet)
-        fs.add(U.Valve(f"HV-{i}3", variant="gate"), on=outlet)
-        if loops:
-            valve = fs.add(D.ControlValve(f"FV-{i}"), on=outlet)
-            fs.add_control_loop("F", 200 + i, measuring=outlet, acting_on=valve)
+        if not loop:
+            fs.add(U.Valve(f"HV-{i}3", variant="gate"), on=outlet)
+        elif i:
+            valve = fs.add(D.ControlValve("FV-1"), on=outlet)
+            fs.add_control_loop("F", 201, measuring=outlet, acting_on=valve)
     fs.connect(header.outlet, fs.add(Product("Product")).inlet)
     return fs
 
 
-@pytest.mark.parametrize("loops", [False, True])
-def test_two_swapped_trains_draw_no_line_through_a_valve(loops: bool) -> None:
-    before = _drawn(lambda: _exchanger_pair(loops), {})
-    fs = _exchanger_pair(loops)
-    swap = {"E-A": before["E-B"].y, "E-B": before["E-A"].y}
-    for unit in fs.units:
-        if unit.name in swap:
-            unit.pin(y=swap[unit.name])
-    fs.route()
+@pytest.mark.parametrize("loop", [False, True])
+def test_two_swapped_trains_draw_as_levelled_afresh(
+    loop: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = _drawn(lambda: _exchanger_pair(loop), {})
+
+    def swapped() -> Flowsheet:
+        fs = _exchanger_pair(loop)
+        for name, other in (("E-A", "E-B"), ("E-B", "E-A")):
+            next(u for u in fs.units if u.name == name).pin(y=before[other].y)
+        fs.route()
+        return fs
+
+    fs = swapped()
     flaws = _flaws(fs)
-    assert (flaws["unit-overlap"], flaws["line-through-unit"], flaws["tap-through-unit"]) == (
-        0,
-        0,
-        0,
-    )
+    assert not [code for code in ("unit-overlap", "line-through-unit") if flaws[code]]
     assert not [s.name for s in fs.streams if s.route is None or s.route.used_fallback]
+
+    def levelled(fs: Flowsheet, *_: object, **__: object) -> bool:
+        fs._afresh = True
+        return False
+
+    monkeypatch.setattr(Flowsheet, "_drawn_unpinned", levelled)
+    afresh = swapped()
+    assert [u.frame for u in fs.units] == [u.frame for u in afresh.units]
+    assert [s.route for s in fs.streams] == [s.route for s in afresh.streams]

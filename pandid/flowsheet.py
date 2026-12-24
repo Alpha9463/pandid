@@ -3124,7 +3124,8 @@ class Flowsheet:
             self._given_then = None
             self._hold_typed()
         self._put_main()
-        start = self._drawing() if tries and self._offers_family_faces() else None
+        clean = self._drawing()
+        start = clean if tries and self._offers_family_faces() else None
         outer, self._in_route = self._in_route, True
         try:
             self._route_drawing(router)
@@ -3146,10 +3147,10 @@ class Flowsheet:
                     self._put_drawing(mains)
             if tries:
                 self._finish_drawing(router)
-            if tries and self._held:
-                self._level_afresh_if_better(router)
             if tries and self._auto_laid:
                 self._close_bands()
+            if tries and self._held:
+                self._level_afresh_if_better(clean, router)
             if last is not None and not _beats(measured(), last[2]):
                 self._put_drawing(last[0])
                 self._main = last[1]
@@ -3180,7 +3181,7 @@ class Flowsheet:
             self._keep_on_sheet(router or DefaultRouter())
         self._move_taps(router or DefaultRouter())
 
-    def _level_afresh_if_better(self, router=None) -> None:
+    def _level_afresh_if_better(self, clean: tuple, router=None) -> None:
         """Where a unit, line or tap line is drawn over a unit, a line has
         a fallback route or two lines share a run or crowd each other, draw
         the sheet again with every pipe levelled afresh with the ``y``
@@ -3189,6 +3190,8 @@ class Flowsheet:
 
         Parameters
         ----------
+        clean : tuple
+            What :meth:`_drawing` returned before the sheet was drawn.
         router : object or None, optional
             Router with ``route(fs)``; ``None`` uses the default.
         """
@@ -3211,10 +3214,11 @@ class Flowsheet:
         if not any(held):
             return
         drawn, main = self._drawing(), self._main
+        self._put_drawing(clean)
+        self._main = None
         self._afresh = self._layout_stale = True
         try:
-            self._route_drawing(router)
-            self._finish_drawing(router)
+            self._route_full(router)
             better = faults() < held
         except Exception:
             better = False
