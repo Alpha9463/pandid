@@ -2100,7 +2100,7 @@ _DRAWING_KEYS = {"state", "switches", "unplaced"}
 # A drawing's own switches, in _drawing() order; the shown drawing's,
 # which the sheet holds; and each switch's default.
 _DRAWING_SWITCHES = ("_layout_stale", "_route_stale", "_family_faces", "_added_faces")
-_SHOWN_SWITCHES = (*_SWITCHES, "_family_faces", "_added_faces")
+_SHOWN_SWITCHES = (*_SWITCHES, "_family_faces", "_added_faces", "_unfolded")
 _SWITCH_DEFAULTS = {"_lanes": True, "_family_faces": True}
 
 

@@ -594,6 +594,7 @@ _SWITCHES = (
     "_free_faces", "_clear_taps", "_axial_taps", "_off_leaders", "_exit_tight", "_mounted_layout", "_widened",
     "_stack_spans", "_rows_out", "_tees_away", "_fannable", "_far_branches", "_flags_off",
     "_lanes", "_relaned", "_crowded_station", "_angle_valves", "_furniture_over",
+    "_folded",
 )
 
 
@@ -907,6 +908,9 @@ class Flowsheet:
         # whether the last layout moved units from it.
         self._unpinned: dict[Unit, float] = {}
         self._afresh = self._held = False
+        # Whether layout keeps the sheet in one band however wide, until the
+        # sheet is edited, and whether the last layout folded it.
+        self._unfolded = self._folded = False
         self.unplaced_instruments: list = []
         # Whether cached frames and routes are stale.
         self._layout_stale = False
@@ -2781,7 +2785,7 @@ class Flowsheet:
             State for :meth:`_put_record`.
         """
         return (self._given_then, self._stated_then, self._final, dict(self._typed_at),
-                self._main, set(self._hung), self._engine, self._auto_laid)
+                self._main, set(self._hung), self._engine, self._auto_laid, self._unfolded)
 
     def _put_record(self, record: tuple) -> None:
         """Put back what :meth:`_record` returned.
@@ -2792,7 +2796,7 @@ class Flowsheet:
             What :meth:`_record` returned.
         """
         (self._given_then, self._stated_then, self._final, typed, self._main, hung,
-         self._engine, self._auto_laid) = record
+         self._engine, self._auto_laid, self._unfolded) = record
         self._typed_at, self._hung = dict(typed), set(hung)
 
     def route(self, router=None) -> None:
@@ -2959,6 +2963,13 @@ class Flowsheet:
         note position since; then it starts from the closed drawing those
         were read against.
 
+        Where layout folded the sheet into bands and the sheet, laid out in
+        one band and its empty bands closed, may be no wider than a band
+        may be, it is drawn again so. That drawing is kept if it is no
+        wider, no error is added, nothing more is drawn over a placed
+        annotation and its flaws, bends and crossings total no more; the
+        sheet then stays in one band until it is edited.
+
         Where the drawing then has not settled and the sheet has no loop
         from add_loop() or add_control_loop(), with the default router and
         layout engine, the sheet is laid out again from that drawing, as
@@ -3006,7 +3017,8 @@ class Flowsheet:
 
         A drawing within a pixel of the first pin is moved onto it, unless
         a line is drawn by hand. Where the drawing is not kept, the sheet
-        is put back and ``_unpinned`` holds the drawing's heights. Nothing
+        is put back, ``_unpinned`` holds the drawing's heights and
+        ``_unfolded`` whether it is kept in one band. Nothing
         is drawn where all equipment is pinned by ``y`` or none is, or
         with a router or layout engine other than the default.
 
@@ -3031,7 +3043,7 @@ class Flowsheet:
         if (self._in_route or self._laying_out
                 or not (self._layout_stale or any(u.frame is None for u in self.units))):
             return False
-        self._unpinned, self._afresh = {}, False
+        self._unpinned, self._afresh, self._unfolded = {}, False, False
         if (not (router is None or type(router) is DefaultRouter)
                 or not (self._engine is None or type(self._engine) is ConstraintLayoutEngine)):
             return False
@@ -3062,12 +3074,13 @@ class Flowsheet:
         finally:
             for u, pin, ports in pins:
                 u.__dict__.update(_pin=pin, _pin_ports=ports)
+        unfolded = self._unfolded
         if not kept:
             self._put_drawing(before[0])
             self._put_record(before[1])
         elif self._given_then is not None:
             self._given_then = self._given()
-        self._unpinned = centres
+        self._unpinned, self._unfolded = centres, unfolded
         return kept
 
     def _route_full(self, router=None) -> bool:
@@ -3149,6 +3162,8 @@ class Flowsheet:
                 self._finish_drawing(router)
             if tries and self._auto_laid:
                 self._close_bands()
+                if self._folded and last is None and not self._unpinned:
+                    self._unfold_if_it_fits(clean, router)
             if tries and self._held:
                 self._level_afresh_if_better(clean, router)
             if last is not None and not _beats(measured(), last[2]):
@@ -3224,6 +3239,75 @@ class Flowsheet:
             better = False
         if not better:
             self._afresh = False
+            self._put_drawing(drawn)
+            self._main = main
+
+    def _unfold_if_it_fits(self, clean: tuple, router=None) -> None:
+        """Draw a folded sheet again in one band, and keep that if its units
+        span no more than :data:`~pandid.layout.layered.BAND_WIDTH`, no
+        error is added, nothing more is drawn over a placed annotation and
+        its flaws, bends and crossings total no more.
+
+        The sheet is laid out first, and routed only where closing its
+        empty bands would leave it within a column gap of that width.
+
+        Parameters
+        ----------
+        clean : tuple
+            What :meth:`_drawing` returned before the sheet was drawn.
+        router : object or None, optional
+            Router with ``route(fs)``; ``None`` uses the default.
+        """
+        from pandid.layout.compact import covered, empty_bands
+        from pandid.layout.layered import BAND_WIDTH, COL_GAP
+        from pandid.portgeom import unit_box
+        from pandid.routing.lanes import _score
+
+        def width() -> float:
+            """Return the width the units span.
+
+            Returns
+            -------
+            float
+                Distance from the leftmost box edge to the rightmost.
+            """
+            boxes = [unit_box(u, u.frame) for u in self.units if u.frame is not None]
+            return max(box[2] for box in boxes) - min(box[0] for box in boxes)
+
+        def judged() -> tuple[int, int, set]:
+            """Return what the two drawings are compared by.
+
+            Returns
+            -------
+            tuple[int, int, set]
+                Errors, flaws with bends, crossings and taps off their
+                line, and what is drawn over a placed annotation.
+            """
+            flaws, off = _score(self)
+            return (sum(i.severity == "error" for i in self._findings()),
+                    sum(flaws.values()) + len(off), covered(self))
+
+        drawn, main, before = self._drawing(), self._main, judged()
+        self._main = None
+        self._put_drawing(clean)
+        self._unfolded = True
+        kept = False
+        try:
+            self.layout(self._engine)
+            for s in self.streams:
+                if s.route is not None and not s.route.manual:
+                    s.route = None
+            if width() - sum(cut[2] for cut in empty_bands(self)[0]) <= BAND_WIDTH + COL_GAP:
+                self._put_drawing(clean)
+                self._layout_stale = True
+                self._route_full(router)
+                after = judged()
+                kept = (width() <= BAND_WIDTH and after[0] <= before[0]
+                        and after[1] <= before[1] and after[2] <= before[2])
+        except Exception:
+            kept = False
+        if not kept:
+            self._unfolded = False
             self._put_drawing(drawn)
             self._main = main
 

@@ -198,6 +198,8 @@ These are removed in 0.4.0.
 
 ### Fixed
 
+- A sheet is folded into bands only where it is too wide once drawn; one that
+  fits after its empty bands are closed is drawn in one band.
 - Pinning a unit's `y` where it is already drawn, in a fresh script, leaves every
   other unit where it was. Pinning it elsewhere moves the others only as far as
   they need, and keeps them on the sheet while there is room.
