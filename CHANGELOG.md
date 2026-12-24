@@ -198,6 +198,9 @@ These are removed in 0.4.0.
 
 ### Fixed
 
+- Pinning a unit's `y` where it is already drawn, in a fresh script, leaves every
+  other unit where it was. Pinning it elsewhere moves the others only as far as
+  they need, and keeps them on the sheet while there is room.
 - A foot valve on a line that falls from a tank to a pump on its right stands on a
   rise of its own ahead of the pump, where the lines into and out of it were drawn
   on top of each other. One feeding a pump with its suction underneath no longer

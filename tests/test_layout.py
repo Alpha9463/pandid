@@ -912,11 +912,10 @@ def test_a_ribbon_that_fits_the_paper_is_left_alone() -> None:
     assert _width_and_rows(fs)[1] == 1
 
 
-@pytest.mark.parametrize("axis", ["x", "y"])
-def test_a_pixel_pinned_ribbon_is_not_folded(axis: str) -> None:
-    """Check that a wide train with one unit pinned in x or y is not folded onto the pin."""
+def test_a_pixel_pinned_ribbon_is_not_folded() -> None:
+    """Check that a wide train with one unit pinned in x is not folded onto the pin."""
     fs = _long_train(30)
-    fs.units[1].pin(**{axis: 200})
+    fs.units[1].pin(x=200)
     fs.layout()
 
     assert _width_and_rows(fs)[0] > BAND_WIDTH

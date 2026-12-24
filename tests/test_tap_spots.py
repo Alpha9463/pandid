@@ -8,6 +8,7 @@ from importlib import import_module
 
 import pytest
 
+from _render_cases import _script
 from pandid import (
     ControlValve,
     Cooler,
@@ -321,3 +322,12 @@ def test_a_tap_through_its_units_motor_is_reported_with_a_face_that_clears_it(
     pi.attach(tank, face="S")
     fs.route()
     assert _taps(fs) == []
+
+
+def test_a_sheet_with_a_moved_tap_laid_out_again_draws_as_it_did() -> None:
+    fs = _script("auto_sheets").relief_drum()
+    fs.route()
+    drawn = fs.to_svg(check=False)
+    fs.layout()
+    fs.route()
+    assert fs.to_svg(check=False) == drawn

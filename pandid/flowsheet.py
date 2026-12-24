@@ -901,6 +901,12 @@ class Flowsheet:
         # such a balloon to its nearer clear side.
         self._pin_balloons = False
         self._step_near = False
+        # Height of each unit's centre as route() drew the sheet without
+        # its y pins, until the sheet is edited, and whether layout levels
+        # every pipe afresh with the pins instead of starting from it, and
+        # whether the last layout moved units from it.
+        self._unpinned: dict[Unit, float] = {}
+        self._afresh = self._held = False
         self.unplaced_instruments: list = []
         # Whether cached frames and routes are stale.
         self._layout_stale = False
@@ -2682,6 +2688,10 @@ class Flowsheet:
         fallback route or tap off its line grows by it; otherwise the
         first layout is.
 
+        Where some but not all equipment is pinned by ``y``, the layout of
+        an edited sheet starts from its drawing without those pins, as
+        route() does.
+
         Parameters
         ----------
         engine : object or None, optional
@@ -2691,6 +2701,7 @@ class Flowsheet:
 
         if not self._in_route:
             self._forget_unheld(edited=False)
+            self._drawn_unpinned(keep=False)
         if self._in_route or all(s.route is None or s.route.manual for s in self.streams):
             self._lay_out(engine, afresh=not self._in_route)
             return
@@ -2725,10 +2736,11 @@ class Flowsheet:
         afresh : bool
             Lay the sheet out from what the author has stated: first hold
             each balloon a ``via()`` line meets where it is drawn, drop
-            every route not drawn with ``via()`` and let go of each
-            controller route() hung beside its valve that no ``via()``
-            line meets; where the layout then draws a held balloon over
-            another unit, let go of it and lay the sheet out again.
+            every route not drawn with ``via()``, put back each tap route()
+            moved and let go of each controller route() hung beside its
+            valve that no ``via()`` line meets; where the layout then draws
+            a held balloon over another unit, let go of it and lay the
+            sheet out again.
         """
         from pandid.layout import ConstraintLayoutEngine, default_layout_engine
 
@@ -2738,7 +2750,7 @@ class Flowsheet:
             self._put_main()
         self._unhang()
         if afresh:
-            self._beside = self._beside_by_hand()
+            self._beside, self._spots = self._beside_by_hand(), {}
             for st in self.streams:
                 if st.route is not None and not st.route.manual:
                     st.route = None
@@ -2795,6 +2807,15 @@ class Flowsheet:
         otherwise it draws the sheet again and keeps the new drawing only
         if no finding, clash, crossing, fallback route or tap off its line
         grows and one falls.
+
+        Where some but not all equipment is pinned by ``y``, an edited sheet
+        is first drawn without those pins. That drawing is kept if it
+        meets them, moved by up to a pixel to do so; otherwise the layout
+        starts from it and moves the pinned units, and others only as far
+        as they need. Where that draws a unit, line or tap line over a
+        unit, two lines on one run or too close together, or a line by a
+        fallback route, the sheet is levelled afresh with the pins, and
+        that is kept if it draws fewer of them.
 
         Attached instruments are placed and the sheet re-routed until
         neither moves, up to
@@ -2961,6 +2982,8 @@ class Flowsheet:
         from pandid.routing import DefaultRouter
         from pandid.routing.lanes import _score
 
+        if self._drawn_unpinned(router):
+            return
         if (not self._route_full(router) or self._in_route or self._laying_out
                 or self.route_converged or not self._auto_laid
                 or self.loops
@@ -2976,6 +2999,76 @@ class Flowsheet:
         if not kept:
             self._put_drawing(drawn[0])
             self._put_record(drawn[1])
+
+    def _drawn_unpinned(self, router=None, keep: bool = True) -> bool:
+        """Draw an edited sheet as route() does without its equipment's
+        ``y`` pins, and keep that if it meets them.
+
+        A drawing within a pixel of the first pin is moved onto it, unless
+        a line is drawn by hand. Where the drawing is not kept, the sheet
+        is put back and ``_unpinned`` holds the drawing's heights. Nothing
+        is drawn where all equipment is pinned by ``y`` or none is, or
+        with a router or layout engine other than the default.
+
+        Parameters
+        ----------
+        router : object or None, optional
+            Router with ``route(fs)``; ``None`` uses the default.
+        keep : bool, default=True
+            Whether the drawing may be kept.
+
+        Returns
+        -------
+        bool
+            Whether the drawing is kept.
+        """
+        from pandid.layout import ConstraintLayoutEngine
+        from pandid.layout.compact import close_bands
+        from pandid.layout.stages import is_control
+        from pandid.portgeom import port_point
+        from pandid.routing import DefaultRouter
+
+        if (self._in_route or self._laying_out
+                or not (self._layout_stale or any(u.frame is None for u in self.units))):
+            return False
+        self._unpinned, self._afresh = {}, False
+        if (not (router is None or type(router) is DefaultRouter)
+                or not (self._engine is None or type(self._engine) is ConstraintLayoutEngine)):
+            return False
+        units = [u for u in self.units if not is_control(u)]
+        pins = [(u, u._pin, u._pin_ports) for u in units
+                if u._pin is not None and u._pin.y is not None]
+        if not pins or len(pins) == len(units):
+            return False
+        for u, pin, ports in pins:
+            u.__dict__.update(_pin=replace(pin, y=None),
+                              _pin_ports={k: v for k, v in ports.items() if k != "y"})
+        before = self._drawing(), self._record()
+        try:
+            self.route(router)
+            unit, pin, ports = pins[0]
+            assert pin.y is not None and unit.frame is not None
+            off = pin.y - (port_point(unit, unit.frame, ports["y"])[1] if "y" in ports
+                           else unit.frame.y)
+            if 0.0 < abs(off) <= 1.0 and not any(
+                    s.route is not None and s.route.manual for s in self.streams):
+                # Move the whole drawing down by off.
+                low = min(u.frame.y for u in self.units if u.frame is not None)
+                close_bands(self, ([], [(low - 1.0, low, -off, True)]))
+            centres = {u: u.frame.cy for u in units if u.frame is not None}
+            kept = keep and all(u._drawn_as(pin, ports, {}) for u, pin, ports in pins)
+        except Exception:
+            centres, kept = {}, False
+        finally:
+            for u, pin, ports in pins:
+                u.__dict__.update(_pin=pin, _pin_ports=ports)
+        if not kept:
+            self._put_drawing(before[0])
+            self._put_record(before[1])
+        elif self._given_then is not None:
+            self._given_then = self._given()
+        self._unpinned = centres
+        return kept
 
     def _route_full(self, router=None) -> bool:
         """Route every stream as route() does, before its relayout trial.
@@ -3031,7 +3124,8 @@ class Flowsheet:
             self._given_then = None
             self._hold_typed()
         self._put_main()
-        start = self._drawing() if tries and self._offers_family_faces() else None
+        clean = self._drawing()
+        start = clean if tries and self._offers_family_faces() else None
         outer, self._in_route = self._in_route, True
         try:
             self._route_drawing(router)
@@ -3051,14 +3145,12 @@ class Flowsheet:
                     self._main = mains
                 else:
                     self._put_drawing(mains)
-            if tries and self._furniture_over:
-                self._furniture_apart_if_better(router)
-            if tries and self._auto_laid:
-                self._keep_on_sheet(router or DefaultRouter())
             if tries:
-                self._move_taps(router or DefaultRouter())
+                self._finish_drawing(router)
             if tries and self._auto_laid:
                 self._close_bands()
+            if tries and self._held:
+                self._level_afresh_if_better(clean, router)
             if last is not None and not _beats(measured(), last[2]):
                 self._put_drawing(last[0])
                 self._main = last[1]
@@ -3071,6 +3163,69 @@ class Flowsheet:
             if not outer:
                 self._stated_then = self._stated()
         return True
+
+    def _finish_drawing(self, router=None) -> None:
+        """Move furniture off units, the drawing onto the sheet and misread
+        taps to clear spots.
+
+        Parameters
+        ----------
+        router : object or None, optional
+            Router with ``route(fs)``; ``None`` uses the default.
+        """
+        from pandid.routing import DefaultRouter
+
+        if self._furniture_over:
+            self._furniture_apart_if_better(router)
+        if self._auto_laid:
+            self._keep_on_sheet(router or DefaultRouter())
+        self._move_taps(router or DefaultRouter())
+
+    def _level_afresh_if_better(self, clean: tuple, router=None) -> None:
+        """Where a unit, line or tap line is drawn over a unit, a line has
+        a fallback route or two lines share a run or crowd each other, draw
+        the sheet again with every pipe levelled afresh with the ``y``
+        pins, and keep that if it draws fewer units over each other, or as
+        many and fewer of the rest.
+
+        Parameters
+        ----------
+        clean : tuple
+            What :meth:`_drawing` returned before the sheet was drawn.
+        router : object or None, optional
+            Router with ``route(fs)``; ``None`` uses the default.
+        """
+        from pandid.routing.lanes import _score
+
+        def faults() -> tuple[int, int]:
+            """Count what is drawn over a unit or not clear of a line.
+
+            Returns
+            -------
+            tuple[int, int]
+                Units over units, then all else.
+            """
+            flaws = _score(self)[0]
+            return flaws["unit-overlap"], sum(flaws[code] for code in (
+                "line-through-unit", "tap-through-unit", "fallback", "blocked-exit",
+                "line-on-line", "lines-crowded", "route-along-unit"))
+
+        held = faults()
+        if not any(held):
+            return
+        drawn, main = self._drawing(), self._main
+        self._put_drawing(clean)
+        self._main = None
+        self._afresh = self._layout_stale = True
+        try:
+            self._route_full(router)
+            better = faults() < held
+        except Exception:
+            better = False
+        if not better:
+            self._afresh = False
+            self._put_drawing(drawn)
+            self._main = main
 
     def _furniture_apart_if_better(self, router=None) -> None:
         """Draw the sheet again with pipe furniture drawn over a unit moved
