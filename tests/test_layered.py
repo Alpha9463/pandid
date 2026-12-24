@@ -687,6 +687,60 @@ def test_a_y_pin_where_a_unit_is_drawn_keeps_a_folded_sheet_folded() -> None:
     assert {n for n in _moved(before, after) if before[n].y > before["V-3"].y + 200.0} == set()
 
 
+def _gauged_train(stages: int, fs: Flowsheet | None = None) -> Flowsheet:
+    """Build or lengthen a train of gauged pumps and exchangers, laid out wider than drawn."""
+    if fs is None:
+        fs = Flowsheet("Gauged train")
+        source = fs.add(Feed("Feed")).outlet
+    else:
+        source = next(u for u in reversed(fs.units) if isinstance(u, U.HeatExchanger)).tube_out
+    for i in range(len(fs.streams) // 2, stages):
+        pump, exchanger = fs.add(U.Pump(f"P-{i}")), fs.add(U.HeatExchanger(f"E-{i}"))
+        fs.connect(source, pump.suction)
+        line = fs.connect(pump.discharge, exchanger.tube_in)
+        fs.add_instrument("PI", i, sensing=line)
+        source = exchanger.tube_out
+    return fs
+
+
+def _folded(frames: dict[str, Frame]) -> bool:
+    """Return whether an exchanger is drawn west of the one before it."""
+    xs = [frame.x for name, frame in frames.items() if name.startswith("E-")]
+    return xs != sorted(xs)
+
+
+def test_a_sheet_is_folded_only_where_it_is_too_wide_once_drawn() -> None:
+    assert not _folded(_drawn(lambda: _gauged_train(5), {}))
+    assert _folded(_drawn(lambda: _gauged_train(6), {}))
+
+
+def test_a_sheet_that_fits_in_one_band_draws_the_same_again() -> None:
+    before = _drawn(lambda: _gauged_train(5), {})
+    fs = _gauged_train(5)
+    fs.route()
+    assert not _moved(before, _drawn(lambda: fs, {}))
+    again = Flowsheet.from_dict(json.loads(json.dumps(fs.to_dict())))
+    assert not _moved(before, _drawn(lambda: again, {}))
+    for sheet in (fs, again, _gauged_train(5)):
+        sheet.layout()
+        assert not _moved(before, _drawn(lambda: sheet, {}))
+
+
+def test_a_y_pin_keeps_a_sheet_that_fits_in_one_band() -> None:
+    before = _drawn(lambda: _gauged_train(5), {})
+    assert not _moved(before, _drawn(lambda: _gauged_train(5), {"E-1": before["E-1"].y}))
+    after = _drawn(lambda: _gauged_train(5), {"E-1": before["E-1"].y + 40.0})
+    assert not _folded(after)
+
+
+def test_a_sheet_edited_until_it_is_too_wide_is_folded() -> None:
+    fs = _gauged_train(5)
+    fs.route()
+    after = _drawn(lambda: _gauged_train(7, fs), {})
+    assert not _moved(_drawn(lambda: _gauged_train(7), {}), after)
+    assert _folded(after)
+
+
 @pytest.mark.parametrize("by", [0.0, 100.0])
 def test_a_y_pin_draws_the_same_laid_out_first(by: float) -> None:
     pins = {"P-1": _drawn(_column_sheet, {})["P-1"].y + by}
