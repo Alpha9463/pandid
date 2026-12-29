@@ -7,6 +7,7 @@ import difflib
 import shutil
 import sys
 from collections.abc import Sequence
+from contextlib import suppress
 from pathlib import Path
 
 from pandid import __version__, spec, units
@@ -200,7 +201,7 @@ def _draw(args: argparse.Namespace) -> int:
 
 
 def _validate(args: argparse.Namespace) -> int:
-    """Lay out and route a spec, then print its validation findings.
+    """Draw a spec without writing it, then print its validation findings.
 
     Parameters
     ----------
@@ -227,6 +228,11 @@ def _validate(args: argparse.Namespace) -> int:
     # The geometric checks measure the routed frames.
     fs.route()
     issues = fs.validate(diagram=args.diagram, show_stream_table=args.stream_table)
+    if not any(issue.severity == "error" for issue in issues):
+        # Draw the sheet for the findings a render makes, where it can be drawn.
+        with suppress(ValueError):
+            fs.to_svg(diagram=args.diagram, show_stream_table=args.stream_table, check=False)
+        issues = fs.validate(diagram=args.diagram, show_stream_table=args.stream_table)
     for issue in issues:
         print(f"{issue.severity}: {issue.code}: {issue.message}")
     errors = sum(1 for issue in issues if issue.severity == "error")
@@ -411,7 +417,7 @@ def _build_parser() -> argparse.ArgumentParser:
     draw.set_defaults(run=_draw)
 
     validate = commands.add_parser(
-        "validate", help="report what the engine thinks of a spec, without drawing it"
+        "validate", help="report what the engine thinks of a spec, without writing a drawing"
     )
     validate.add_argument(
         "spec", type=Path, metavar="SPEC", help="the spec file (.yaml, .yml, .json)"

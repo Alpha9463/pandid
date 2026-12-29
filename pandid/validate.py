@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
+from itertools import count
 from string import Formatter
 from typing import TYPE_CHECKING
 
@@ -16,6 +17,7 @@ from pandid.layout.conflicts import (_BODY_TOL, _SQUARE_TOL, bounds, boxes_overl
                                      polyline_crosses_box, segment_crosses_box)
 from pandid.portgeom import COMPASS
 from pandid.routing.visibility import EDGE_TOL as _EDGE_TOL
+from pandid.streams import line_name
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -153,6 +155,101 @@ def _pin_call(u) -> str:
                         for spelled, args in calls.items())
 
 
+def _corner_pin(u, *args: str) -> str:
+    """Return the ``pin()`` call that places a unit by its box's corner.
+
+    Parameters
+    ----------
+    u : Unit
+        Unit to place.
+    *args : str
+        Coordinate arguments of the call.
+
+    Returns
+    -------
+    str
+        Call text, with ``port=None`` on a flag.
+    """
+    from pandid.units import _Boundary
+
+    return f"{u.name}.pin({', '.join((*('port=None',) * isinstance(u, _Boundary), *args))})"
+
+
+def _redraw_cure(goal: str, *lines: "Stream") -> str:
+    """Return a sentence naming the call that redraws one of some lines.
+
+    ``via()`` refuses a line's handle once a device splits the line; where
+    it refuses every line given, the advice is to move a unit.
+
+    Parameters
+    ----------
+    goal : str
+        What the call is for, starting ``so that``.
+    *lines : Stream
+        Lines of which any may be redrawn.
+
+    Returns
+    -------
+    str
+        Sentence without its full stop.
+    """
+    free = [s for s in lines if not s._logical_segments]
+    if not free:
+        return f"Move a unit {'it joins' if len(lines) == 1 else 'on either'} with pin() {goal}"
+    which = ("it" if len(lines) == 1 else "either" if len(free) == len(lines)
+             else line_name(free[0]))
+    return f"Draw {which} with via() {goal}"
+
+
+def _low_row_pins(placed: list) -> list["Issue"]:
+    """Return a warning for each row pin drawn lower than its number allows.
+
+    Rows count from 0 at the top of a column, or from its lowest pinned
+    row if that is negative; a unit without a row pin takes any row left.
+
+    Parameters
+    ----------
+    placed : list[Unit]
+        Units with a frame.
+
+    Returns
+    -------
+    list[Issue]
+        ``pin-not-honored`` for each unit, pinned by ``row`` and by
+        neither ``x`` nor ``y``, drawn below more units of its column
+        than the rows above its own hold.
+    """
+    columns: dict[int, list] = {}
+    for u in placed:
+        if u.kind != "instrument" and u.frame.col is not None and getattr(u._pin, "x", None) is None:
+            columns.setdefault(u.frame.col, []).append(u)
+    out = []
+    for column in columns.values():
+        rows = {u: u._pin.row for u in column if u._pin is not None and u._pin.row is not None}
+        for u, row in rows.items():
+            if u._pin.y is not None or u.frame.row != row:
+                continue
+            room = row - min(0, *rows.values()) - len({r for r in rows.values() if r < row})
+            above = sorted((v for v in column if v not in rows and v.frame.cy < u.frame.cy),
+                           key=lambda v: v.frame.y)
+            if len(above) <= room:
+                continue
+            fixed = next((v for v in above[room:] if getattr(v._pin, "y", None) is not None), None)
+            if fixed is not None:
+                cure = (f"{fixed.name} is pinned by y, so place {u.name} by y too: call "
+                        f"{_corner_pin(u, 'y=...')}, above {fixed.name} at y={fixed.frame.y:g}")
+            else:
+                below = (r for r in count(row + 1) if r not in rows.values())
+                calls = [f"{v.name}.pin(row={r})" for v, r in zip(above[room:], below)]
+                cure = (f"row= orders only the units pinned by row, so pin what goes below it "
+                        f"by row too: call {_and(calls)}")
+            out.append(Issue(
+                "warning", "pin-not-honored",
+                f"{u.name} was pinned row={row}{', the top of its column,' if not row else ''} "
+                f"and is drawn below {_and([v.name for v in above])}. {cure}"))
+    return out
+
+
 def _overlap_cure(a, b) -> str:
     """Return a sentence naming the call that clears an overlap.
 
@@ -209,7 +306,8 @@ def _overlap_cure(a, b) -> str:
                 f"attached balloon; {'an' if moves[0] == 'x' else 'a'} "
                 f"{' and '.join(m + '=' for m in moves)} pin does: {_pin_call(u)}"
                 if fields else "")
-        return (f"{u.name} hangs off {host.name}, so say where on it: {key}= is "
+        on = line_name(host) if stream else host.name
+        return (f"{u.name} hangs off {on}, so say where on it: {key}= is "
                 f"{where}, and offset= how far it stands off (now {u.offset:g}). "
                 f"Change them on add_instrument(), or call .attach(<the {host.name} "
                 f"{'stream' if stream else 'unit'}>, {key}=..., offset=...{kept}) on "
@@ -246,7 +344,8 @@ def _move_cure(u) -> str:
         now = f"{u.at:g}" if stream else repr(u.face)
         kept = ((f", angle={u.angle!r}" if u.angle != 90.0 else "")
                 + (f", relation={u.relation!r}" if u.relation != "sensing" else ""))
-        return (f"{u.name} hangs off {host.name}, so move it with {key}= "
+        where = line_name(host) if stream else host.name
+        return (f"{u.name} hangs off {where}, so move it with {key}= "
                 f"(now {now}) and offset= (now {u.offset:g}): call .attach(<the "
                 f"{host.name} {'stream' if stream else 'unit'}>, {key}=..., "
                 f"offset=...{kept}) on {u.name}")
@@ -275,7 +374,7 @@ def _misread_taps(fs) -> list["Issue"]:
     found, seen = [], set()
     for inst, at in misread_taps(fs):
         if isinstance(at, Stream):
-            code, said = "tap-along-line", (f"along stream {at.name}, so it reads as "
+            code, said = "tap-along-line", (f"along stream {line_name(at)}, so it reads as "
                                             f"tapping that line")
         elif at is inst.host:
             code, said = "tap-through-motor", (f"through {at.name}'s motor, so it reads as "
@@ -357,8 +456,11 @@ def _over_notes(fs) -> list["Issue"]:
         annotations it meets and what to move.
     """
     from pandid.document import TableBox
-    from pandid.layout.compact import covering
+    from pandid.layout.attach import stream_path
+    from pandid.layout.compact import covering, placed
 
+
+    boxes = placed(fs)
     notes = [a for a in fs.annotations if getattr(a, "position", None) is not None]
     units = {u.name: u for u in fs.units}
     out = []
@@ -374,7 +476,10 @@ def _over_notes(fs) -> list["Issue"]:
         if kind == "unit":
             thing, owner = key, units.get(key)
         elif kind == "line":
-            thing, verb = f"stream {key}", "is drawn through"
+            named = [s for s in fs.streams if s.name == key]
+            s = next((s for s in named if any(polyline_crosses_box(stream_path(s), boxes[i])
+                                              for i in hit)), named[0])
+            thing, verb = f"stream {line_name(s)}", "is drawn through"
         elif kind == "label":
             name, k = key
             owner = units.get(name)
@@ -412,6 +517,7 @@ def _crowded_markers(fs) -> list["Issue"]:
     from pandid.render.line_markers import line_markers
     from pandid.route_geometry import stream_polyline
 
+
     drawn = line_markers(fs)
     if not drawn:
         return []
@@ -422,12 +528,12 @@ def _crowded_markers(fs) -> list["Issue"]:
     for k, m in enumerate(drawn):
         met = next((name for name, box in units if boxes_overlap(m.box, box)), None)
         if met is None:
-            met = next((f"stream {s.name}" for s, points in lines
+            met = next((f"stream {line_name(s)}" for s, points in lines
                         for a, b in zip(points, points[1:])
                         if not (s is m.stream and {a, b} == {m.start, m.end})
                         and segment_crosses_box(a, b, m.box)), None)
         if met is None:
-            met = next((f"the {o.marker.kind} at={o.marker.at:g} on {o.line.name}"
+            met = next((f"the {o.marker.kind} at={o.marker.at:g} on {line_name(o.line)}"
                         for j, o in enumerate(drawn) if j != k and boxes_overlap(m.box, o.box)),
                        None)
         if met is not None:
@@ -436,7 +542,7 @@ def _crowded_markers(fs) -> list["Issue"]:
                             if getattr(marker, key) is not None)
             out.append(Issue(
                 "warning", "line-marker-crowded",
-                f"the {marker.kind} at={marker.at:g} on {name} is drawn over {met}. Mark it "
+                f"the {marker.kind} at={marker.at:g} on {line_name(m.line)} is drawn over {met}. Mark it "
                 f"elsewhere along {name}: drop it from {name}.markers and call "
                 f"{name}.mark({marker.kind!r}, at=...{texts})"))
     return out
@@ -460,6 +566,7 @@ def _crowded_marks(fs) -> list["Issue"]:
     """
     from pandid.render.pipe_marks import MARK_END_CLEAR, MARK_GAP, MARK_LENGTH, crowded_marks
 
+
     names = {"jacket": "jacket", "tracer": "tracing", "insulation": "insulation"}
     out = []
     for line, kinds in crowded_marks(fs):
@@ -469,7 +576,7 @@ def _crowded_marks(fs) -> list["Issue"]:
         name, many = line.name, len(words) > 1
         out.append(Issue(
             "warning", "line-mark-crowded",
-            f"{name} has no straight run {need:g} px long clear of units and other "
+            f"{line_name(line)} has no straight run {need:g} px long clear of units and other "
             f"lines for its {what} mark{'s' if many else ''}, so "
             f"{'they are' if many else 'it is'} not drawn. Lengthen a straight run of "
             f"{name}, or move the units and lines beside it apart"))
@@ -505,6 +612,7 @@ def _arrowhead_cure(u) -> str:
     from pandid.render.symbols import ARROWHEAD, MIN_HEAD_CLEARANCE
     from pandid.routing.metrics import path_length
 
+
     def length(unit) -> float:
         """Return a device's length along its line, nozzle to nozzle.
 
@@ -537,7 +645,7 @@ def _arrowhead_cure(u) -> str:
         need = NOZZLE_END + length(u) / 2 + clear
         if held and span < need:
             return (f"{source.owner.name} and {dest.owner.name} are pinned "
-                    f"{span:.0f}px apart along {line.name}, and {u.name} needs {need:.0f}px "
+                    f"{span:.0f}px apart along {line_name(line)}, and {u.name} needs {need:.0f}px "
                     f"there to clear the arrowhead: pin {dest.owner.name} at least "
                     f"{need - span:.0f}px further from {source.owner.name} first")
         # On a free line, layout draws the line no shorter than the room
@@ -552,7 +660,7 @@ def _arrowhead_cure(u) -> str:
     above = min((i for i in stated if i > k), default=None)
     low = 0.0 if below is None else position(segments[below]) or 0.0
     high = 1.0 if above is None else position(segments[above]) or 1.0
-    lower = (f"the start of {line.name}" if below is None
+    lower = (f"the start of {line_name(line)}" if below is None
              else f"{items[below].name} (at={low:g})")
     upper = (f"the {dest.owner.name}.{dest.name} end" if above is None
              else f"{items[above].name} (at={high:g})")
@@ -969,10 +1077,12 @@ def model_issues(fs: "Flowsheet", *, tabulates: bool = True,
                 continue
             if not math.isfinite(v):
                 errors.append(Issue("error", "pin-not-finite",
-                                    f"{u.name} pinned {axis}={v!r} is not a finite number"))
+                                    f"{u.name} pinned {axis}={v!r} is not a finite number. "
+                                    f"Give {axis}= in pixels: {_pin_call(u)}"))
             elif v < 0 and id(u) not in grouped:
                 errors.append(Issue("error", "pin-out-of-bounds",
-                                    f"{u.name} pinned {axis}={v} is negative (off-sheet)"))
+                                    f"{u.name} pinned {axis}={v:g} is negative (off-sheet). "
+                                    f"Give {axis}= at least {-v:g} more: {_pin_call(u)}"))
 
     # --- a tap-end element or second tap with no tap line to draw it on ---
     for u in fs.units:
@@ -1041,11 +1151,11 @@ def model_issues(fs: "Flowsheet", *, tabulates: bool = True,
                  and "horizontal" in default_registry.variants(u.kind) else "")
         warnings.append(Issue(
             "warning", "gravity-turned",
-            f"{u.name} is turned {turn}°; ISO 15519-1:2010 11.4.2 excepts "
-            f"symbols where gravity is a functionality from turning, and a "
-            f"{u.kind}/{variant} is one of them"
-            + (f". Use variant={lying!r}, which is that equipment drawn lying "
-               f"down rather than the upright one turned" if lying else "")))
+            f"{u.name} is turned {turn}°, and a {u.kind}/{variant} works by "
+            f"gravity, so ISO 15519-1:2010 11.4.2 keeps it upright. Draw it "
+            f"upright with {u.name}.pin(orientation=0)"
+            + (f", or lying down by building it with variant={lying!r} and no turn"
+               if lying else "")))
 
     # --- a round mark drawn as an oval ---
     for u in fs.units:
@@ -1106,7 +1216,7 @@ def model_issues(fs: "Flowsheet", *, tabulates: bool = True,
         warnings.append(Issue(
             "warning", "letter-sequence",
             f"{u.tag} spells its control functions {u.type!r}; ISO 15519-2:2015 5.2.4 "
-            f"orders them {sequence}, so this tag reads {ordered!r}"))
+            f"orders them {sequence}. Write the letters as {ordered!r}"))
 
     # --- a counted nozzle with no line on it ---
     # One finding per numbered nozzle family.
@@ -1359,8 +1469,7 @@ def model_issues(fs: "Flowsheet", *, tabulates: bool = True,
                 fixes.append(f"Flowsheet(..., line_numbering_scheme={wider!r})")
             warnings.append(Issue(
                 "warning", "energy-carrier-missing",
-                f"{s.name}, the energy line from {a.owner.name} to "
-                f"{b.owner.name}, does not name its energy carrier on the "
+                f"{line_name(s)}, an energy line, does not name its energy carrier on the "
                 f"sheet (ISO 10628-1:2014 4.3.2 e)). Write what it carries "
                 f"into the label drawn on it, keeping the other arguments: "
                 f"{' and '.join(fixes)}"))
@@ -1430,12 +1539,14 @@ def model_issues(fs: "Flowsheet", *, tabulates: bool = True,
             if free:
                 fixes.append(f"name the line with {them} in one of its connect() calls: "
                              f"name={written!r}")
-            source = (f"its line number, formed from the segment from "
-                      f"{origin.source.owner.name} to {origin.dest.owner.name},")
+            source = f"its line number, formed from {line_name(origin)},"
         fix = ", or ".join(fixes)
+        states = next(s for s in segments
+                      if any((f, str(v)) in {(k, str(w)) for k, w in _unused_fields("", s).items()}
+                             for f, v in undrawn))
         warnings.append(Issue(
             "warning", "line-field-undrawn",
-            f"{name} states {_and([f'{f}={v!r}' for f, v in undrawn])}, "
+            f"{line_name(states)} states {_and([f'{f}={v!r}' for f, v in undrawn])}, "
             f"which {source} does not draw." + (f" {fix[:1].upper()}{fix[1:]}" if fix else "")))
 
     return errors + warnings
@@ -1477,16 +1588,26 @@ def geometry_issues(fs: "Flowsheet", *, arrows: bool = True,
 
     # --- routing settled? (recorded by route()) ---
     if not fs.route_converged:
+        from pandid.layout.control import _taps_off
+
+        stray = _taps_off(fs)
+        off = [u for u in fs.units if id(u) in stray]
+        result = (f"{_and([u.name for u in off])} {'is' if len(off) == 1 else 'are'} drawn "
+                  f"tapping beside the line" if off else
+                  "the sheet is drawn as the last pass left it")
+        cures = [_move_cure(off[0])] if off else []
+        which = "signal line" if any(s._logical_segments for s in fs.streams) else "line"
+        cures.append(f"Keep each {which} where it is drawn with "
+                     f"line.via(line.route.waypoints)")
         warnings.append(Issue(
             "warning", "route-not-settled",
-            f"attached instruments were still moving after {MAX_PLACEMENT_PASSES} "
-            "routing passes; a balloon may sit slightly off the line it taps. "
-            "Pin the balloon-carrying lines with via() to settle it"))
+            f"balloons and lines were still moving each other after {MAX_PLACEMENT_PASSES} "
+            f"routing passes, so {result}. {'. Or: '.join(cures)}"))
 
     # --- a balloon nothing could place (recorded by layout) ---
     for u in fs.unplaced_instruments:
         # Name what is actually missing for each kind of host.
-        where = (f"stream {u.host.name}, which has an end nothing placed"
+        where = (f"stream {line_name(u.host)}, which has an end nothing placed"
                  if isinstance(u.host, Stream) else
                  f"{u.host.name}, which is unplaced itself")
         errors.append(Issue(
@@ -1508,13 +1629,15 @@ def geometry_issues(fs: "Flowsheet", *, arrows: bool = True,
             if past:
                 where = " and ".join(f"{axis}={v:g}, past the sheet's {edge} edge"
                                      for edge, axis, v in past)
+                least = " and ".join(f"{axis}= at least {getattr(_placer(u).frame, axis) - v:g}"
+                                     for _, axis, v in past)
                 warnings.append(Issue(
                     "warning", "unit-off-sheet",
-                    f"{u.name} is drawn at {where}, where no pin can put it, so it "
-                    f"cannot be pinned where it is drawn. {_seat(u)}The units pinned "
-                    f"near that edge leave it no room on the sheet: pin it on the sheet "
-                    f"with {_placer(u).name}.pin(x=..., y=...), or pin them further "
-                    f"from the edge"))
+                    f"{u.name} is drawn at {where}. {_seat(u)}Pin it on the sheet, clear "
+                    f"of the units beside it: call "
+                    f"{_corner_pin(_placer(u), *(f'{axis}=...' for _, axis, _ in past))} "
+                    f"with {least}. If other units are pinned near that edge, pin them "
+                    f"further from it instead"))
         # Soft: a placement the sheet did not honour.
         for u in placed:
             missed: list[str] = []
@@ -1569,8 +1692,8 @@ def geometry_issues(fs: "Flowsheet", *, arrows: bool = True,
                     "detach it to have it laid out like any other unit"
                     if getattr(u, "host", None) is not None else
                     reversed_in_line or
-                    "A pinned axis is honoured exactly, so something moved "
-                    "this unit after the solver read the pin")
+                    "The sheet has not been laid out with that pin since: call "
+                    "fs.layout() and render it again")
             for said in missed:
                 warnings.append(Issue("warning", "pin-not-honored", f"{said}. {cure}"))
 
@@ -1584,15 +1707,24 @@ def geometry_issues(fs: "Flowsheet", *, arrows: bool = True,
                 assert fa is not None and fb is not None
                 if (pa.col is not None and pb.col is not None and pa.x is None and pb.x is None
                         and pa.col < pb.col and fa.cx >= fb.cx):
-                    said = f"{a.name} was pinned col={pa.col}, west of {b.name}'s col={pb.col}"
+                    said = (f"{a.name} was pinned col={pa.col}, west of {b.name}'s "
+                            f"col={pb.col}, and is not drawn so")
+                    axis, side = "x", "left of"
                 elif (pa.row is not None and pb.row is not None and pa.y is None and pb.y is None
-                      and pa.col == pb.col and pa.row < pb.row and fa.cy >= fb.cy):
-                    said = f"{a.name} was pinned row={pa.row}, above {b.name}'s row={pb.row}"
+                      and (pa.col == pb.col or notes and fa.col is not None and fa.col == fb.col
+                           and pa.x is None and pb.x is None)
+                      and pa.row < pb.row and fa.cy >= fb.cy):
+                    said = (f"{a.name} was pinned row={pa.row}, above {b.name}'s "
+                            f"row={pb.row}, and is not drawn so")
+                    axis, side = "y", "above"
                 else:
                     continue
                 warnings.append(Issue("warning", "pin-not-honored",
-                                      f"{said}, and is not drawn so. Something moved one of "
-                                      "them after layout read the pins"))
+                                      f"{said}. Place both by coordinate instead: call "
+                                      f"{_corner_pin(a, f'{axis}=...')}, {side} "
+                                      f"{_corner_pin(b, f'{axis}=...')}"))
+        if notes:
+            warnings += _low_row_pins(placed)
 
         # Hard: a line or a part drawn over a manhole or socket.
         for u in placed:
@@ -1684,8 +1816,11 @@ def geometry_issues(fs: "Flowsheet", *, arrows: bool = True,
                     "error" if anchored else "warning", "coincident-ports",
                     f"{u.name}.{first} and {u.name}.{name} are both connected and "
                     f"both resolve to ({pt[0]}, {pt[1]})"
-                    + ("" if anchored else "; the symbol anchors no nozzle for one "
-                       "of them, so both fall back to the centre of the box"))
+                    + (f". Build {u.name} with them further apart, or put one on another "
+                       f"face with {u.name}.nozzle({name!r}, ...)" if anchored else
+                       "; the symbol anchors no nozzle for one of them, so both fall back "
+                       "to the centre of the box. Give the symbol registered for it a "
+                       "place for both in ports="))
                 (errors if anchored else warnings).append(issue)
 
         # Soft: arrowheads on one face closer than MIN_NOZZLE_PITCH.
@@ -1738,6 +1873,7 @@ def geometry_issues(fs: "Flowsheet", *, arrows: bool = True,
         # Soft: a route through a unit body it does not connect to, and
         # grossly indirect routes.
         hosted = [(u, box, getattr(u, "host", None)) for u, box in boxes]
+        around_it = ", or draw the line round it with via()"
         for s in drawn:
             if s.route is None:
                 continue
@@ -1755,8 +1891,10 @@ def geometry_issues(fs: "Flowsheet", *, arrows: bool = True,
             for k in range(len(pts) - 1):
                 for u, box in close:
                     if segment_crosses_box(pts[k], pts[k + 1], box):
-                        warnings.append(Issue("warning", "route-crosses-unit",
-                                              f"stream {s.name} crosses {u.name}"))
+                        warnings.append(Issue(
+                            "warning", "route-crosses-unit",
+                            f"stream {line_name(s)} crosses {u.name}. {_move_cure(u)}"
+                            f"{'' if s._logical_segments else around_it}"))
                         break
 
             # Soft: a route drawn on the edge of a unit's box.
@@ -1764,7 +1902,8 @@ def geometry_issues(fs: "Flowsheet", *, arrows: bool = True,
                 if any(_along_edge(a, b, box) for a, b in zip(pts, pts[1:])):
                     warnings.append(Issue(
                         "warning", "route-along-unit",
-                        f"stream {s.name} runs along the edge of {u.name}. {_move_cure(u)}"))
+                        f"stream {line_name(s)} runs along the edge of {u.name}. "
+                        f"{_move_cure(u)}{'' if s._logical_segments else around_it}"))
 
             # Soft: a line drawn through a unit it connects to.
             path = _corners(pts)
@@ -1781,7 +1920,7 @@ def geometry_issues(fs: "Flowsheet", *, arrows: bool = True,
                         f"the side the line comes from: call .nozzle({name!r}, ...) on {u.name}")
                 warnings.append(Issue(
                     "warning", "route-crosses-unit",
-                    f"stream {s.name} is drawn through {u.name}, which it {verb}. A line "
+                    f"stream {line_name(s)} is drawn through {u.name}, which it {verb}. A line "
                     f"meets its own unit only at the nozzle, from beyond the face the "
                     f"nozzle is on, and {u.name}.{name} is on the {face} face. {cure}"))
 
@@ -1803,21 +1942,30 @@ def geometry_issues(fs: "Flowsheet", *, arrows: bool = True,
                         f"nozzles included -- has to share an x or a y. Add the "
                         f"corner it turns at, {named}"
                         if s.route.manual else
-                        "the router draws right angles only, so this is a path "
-                        "resolved against geometry that has since moved: route() "
-                        "again after the last change to the sheet")
+                        "The router draws right angles only, so this is a path "
+                        "resolved against geometry that has since moved: call "
+                        "fs.layout() and render the sheet again")
                 warnings.append(Issue(
                     "warning", "route-diagonal",
-                    f"stream {s.name} is drawn on the slant, ({x1:g}, {y1:g}) to "
+                    f"stream {line_name(s)} is drawn on the slant, ({x1:g}, {y1:g}) to "
                     f"({x2:g}, {y2:g}){more}. ISO 15519-1:2010 12.1 has connecting "
                     f"lines oriented horizontally or vertically. {cure}"))
 
             length = path_length(pts)
             direct = abs(dp[0] - sp[0]) + abs(dp[1] - sp[1])
             if direct > 1 and length > 3.0 * direct:
+                away = [(u, name) for u, name, end, far in ((src_u, s.source.name, src, dp),
+                                                            (dst_u, s.dest.name, dst, sp))
+                        if (far[0] - end.point[0]) * COMPASS[end.face][0]
+                        + (far[1] - end.point[1]) * COMPASS[end.face][1] < 0
+                        and len(port_faces(u, name, u.frame)) > 1]
+                turn = (f", or turn the nozzle that faces away from the other end with "
+                        f"{away[0][0].name}.nozzle({away[0][1]!r}, ...)" if away else "")
                 warnings.append(Issue("warning", "route-detour",
-                                      f"stream {s.name} routes {length:.0f}px for a "
-                                      f"{direct:.0f}px span ({length / direct:.1f}x)"))
+                                      f"stream {line_name(s)} routes {length:.0f}px for a "
+                                      f"{direct:.0f}px span ({length / direct:.1f}x). "
+                                      f"{_redraw_cure('so that it takes a shorter path', s)}"
+                                      f"{turn}"))
 
         # Soft: a balloon's tap line through a unit body other than its own.
         for inst, tap, centre in tap_lines(fs):
@@ -1876,8 +2024,10 @@ def geometry_issues(fs: "Flowsheet", *, arrows: bool = True,
             if d <= ARROWHEAD:
                 warnings.append(Issue(
                     "warning", "route-crosses-near-nozzle",
-                    f"stream {drawn[m if k == n else n].name} crosses {drawn[k].name} "
-                    f"{d:.1f}px from {port.owner.name}.{port.name}"))
+                    f"stream {line_name(drawn[m if k == n else n])} crosses "
+                    f"{line_name(drawn[k])} {d:.1f}px from {port.owner.name}.{port.name}, "
+                    f"too close to tell from the line's end. "
+                    + _redraw_cure("so that they cross further from it", drawn[n], drawn[m])))
 
         # Soft: a horizontal run whose ends nearly share an elevation.
         for s in drawn:
@@ -1900,11 +2050,9 @@ def geometry_issues(fs: "Flowsheet", *, arrows: bool = True,
                 dev, port, target = du, s.dest.name, src.point[1]
             warnings.append(Issue(
                 "warning", "run-off-elevation",
-                f"stream {s.name} runs from {su.name}.{s.source.name} to "
-                f"{du.name}.{s.dest.name}, whose nozzles are {offset:.1f}px apart "
-                f"-- inside the {span:.0f}px {dev.name} measures across the run, so "
-                f"the line steps into it and back out instead of changing elevation. "
-                f"That is corner arithmetic rather than a step: pin the nozzle, "
+                f"stream {line_name(s)} joins nozzles {offset:.1f}px apart in height, "
+                f"less than the {span:.0f}px {dev.name} measures, so the line has a "
+                f"small step in it. Pin the nozzle level: "
                 f"{dev.name}.pin(port={port!r}, y={target:g})"))
 
         # Soft: parallel runs closer than ISO 10628-1 5.3.2 allows.
@@ -1962,17 +2110,15 @@ def _crowded_lines(lines: "Iterable[tuple[Stream, list[tuple[float, float]]]]"
 
     out = []
     for gap, need, sa, sb, axis, a_at, b_at, overlap in sorted(seen.values(), key=lambda v: v[0]):
-        a, b = sa.name or sa.kind, sb.name or sb.kind
+        a, b = line_name(sa), line_name(sb)
         where = "x" if axis == "v" else "y"
         if gap < 0:
-            a, b = (f"{name} ({s.source.owner.name}.{s.source.name} to "
-                    f"{s.dest.owner.name}.{s.dest.name})" for name, s in ((a, sa), (b, sb)))
             onto, cure = ((f"itself for {overlap:.0f}px at {where} {a_at:g}",
-                           "Redraw it with via() so that no run of it doubles back over another")
+                           _redraw_cure("so that no run of it doubles back over another", sa))
                           if sa is sb else
                           (f"{b} for {overlap:.0f}px at {where} {a_at:g}, so the two runs read "
                            f"as one line",
-                           f"Draw one of them clear of the other with via(), or pin() a unit "
+                           f"{_redraw_cure('so that they part', sa, sb)}, or pin() a unit "
                            f"whose nozzle is at that {where} to another"))
             out.append(Issue("warning", "lines-crowded",
                              f"{a} is drawn on top of {onto}. {cure}"))
@@ -1982,8 +2128,8 @@ def _crowded_lines(lines: "Iterable[tuple[Stream, list[tuple[float, float]]]]"
             f"{a} and {b} run parallel at {where} {a_at:g} and {b_at:g}, leaving "
             f"{gap:.1f}px ({gap * unit_mm:.2f} mm) of paper between them -- under "
             f"the {need:.0f}px ISO 10628-1 5.3.2 asks between parallel lines, "
-            f"twice the wider of the two and never less than 1 mm. Pin one of "
-            f"them with via() to open the pair out"))
+            f"twice the wider of the two and never less than 1 mm. "
+            + _redraw_cure("so that they run further apart", sa, sb)))
     return out
 
 

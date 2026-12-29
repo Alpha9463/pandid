@@ -613,7 +613,7 @@ def test_the_author_is_told_when_the_number_itself_is_written_across_a_run(shape
     fs, kwargs = copy_settled_case(settled_gallery, PLATELESS_SHEET)
     fs.stream_labels.enclosure = shape
     fs.to_svg(**kwargs)
-    said = {i.message.split("'s ")[0]: i.message for i in findings(fs, {"label-over-line"})}
+    said = {i.message.split(" (")[0]: i.message for i in findings(fs, {"label-over-line"})}
     assert set(said) == PLATELESS, "only the plateless labels are written across"
     for number in placed_numbers(fs, **kwargs):
         if number.name not in PLATELESS:
@@ -652,7 +652,7 @@ def test_the_default_says_so_when_a_label_gives_up_its_plate(dense_default_rende
     assert plateless, "the fixture has to force a plate off, or this is vacuous"
 
     said = [issue for issue in sheet_said if issue.code == "label-over-line"]
-    assert [i.message.split("'s ")[0] for i in said] == plateless
+    assert [i.message.split(" (")[0] for i in said] == plateless
     for issue in said:
         assert issue.severity == "warning"
         assert "is written across" in issue.message
@@ -775,7 +775,7 @@ def test_the_author_is_told_which_line_a_diamond_was_drawn_over(settled_gallery)
     fs.to_svg(**kwargs)
     over_lines = findings(fs, {"enclosure-over-line"})
     assert over_lines
-    named = {i.message.split("'s diamond")[0] for i in over_lines}
+    named = {i.message.split(" (")[0] for i in over_lines}
     assert "FB-307-250-160-SS" in named
     said = next(i for i in over_lines if i.message.startswith("FB-307-250-160-SS"))
     assert "HPS-308-100-80-CS" in said.message
@@ -799,7 +799,8 @@ def reported_pairs(fs, shape: str) -> set:
     out = set()
     for issue in findings(fs, {"enclosure-over-label"}):
         first, _, rest = issue.message.partition(f"'s {shape} crosses ")
-        for other in rest.split("'s.")[0].split(", "):
+        first = first.split(" (")[0]
+        for other in re.findall(r"(?:^|, )(\S+) \(", rest.split("'s. ")[0]):
             assert frozenset((first, other)) not in out, "reported both ways round"
             out.add(frozenset((first, other)))
     return out

@@ -772,6 +772,10 @@ class Flowsheet:
         # Whether the last render drew the stream table; validate()
         # defaults to it.
         self._drawn_table: bool | None = None
+        # What each render() found, by format, diagram type and whether it
+        # drew the table sheet, and the sheet as :meth:`_shown` had it then.
+        self._rendered: dict[tuple[str, str, bool], list] = {}
+        self._shown_then = ""
         self.route_converged: bool = True
         # Whether the last layout set pipe furniture on routed pipe.
         self._mounted_layout = False
@@ -4924,8 +4928,13 @@ class Flowsheet:
                  show_stream_table: bool | Literal["sheet"] | None = None) -> list:
         """Return validation findings, errors first, then warnings.
 
-        Geometric findings need frames and routes; before layout only
-        model findings are reported. See :mod:`pandid.validate`.
+        Before layout only model findings are reported; findings about
+        the drawing need frames and routes. Findings only a render makes,
+        such as ``label-over-line``, are those of the last SVG (or PDF or
+        PNG) and the last draw.io render of this diagram type and of its
+        table sheet, each once, until the sheet is edited or laid out
+        again; before such a render there are none. Nothing is drawn or
+        changed. See :mod:`pandid.validate`.
 
         Parameters
         ----------
@@ -4946,7 +4955,50 @@ class Flowsheet:
         ValueError
             If ``diagram`` or ``show_stream_table`` is unknown.
         """
-        return self._findings(diagram, show_stream_table)
+        found = self._findings(diagram, show_stream_table)
+        if any(self._rendered.values()) and self._shown() == self._shown_then:
+            from pandid.render.svg import _resolve_sheet
+
+            kind = _resolve_sheet(None, self._drawn_as if diagram is None else diagram)[1]
+            for (_, drawn, _), issues in self._rendered.items():
+                found += [i for i in issues if drawn == kind and i not in found]
+        return found
+
+    def _shown(self) -> str:
+        """Return everything the sheet is drawn from, as text to compare.
+
+        Returns
+        -------
+        str
+            ``repr()`` of the public attributes of the sheet but
+            ``warnings``, and of every attribute of its units, streams,
+            packages and loops, their frames and routes included.
+        """
+        return repr([{k: v for k, v in vars(self).items() if k[0] != "_" and k != "warnings"},
+                     *map(vars, (*self.units, *self.streams, *self.packages, *self.loops))])
+
+    def _keep_findings(self, form: str, diagram: str | None, table_sheet: bool,
+                       checked: list) -> None:
+        """Keep what a render found for :meth:`validate`.
+
+        Parameters
+        ----------
+        form : str
+            ``"svg"`` or ``"drawio"``.
+        diagram : str or None
+            Diagram type drawn.
+        table_sheet : bool
+            Whether the render drew the table sheet.
+        checked : list[Issue]
+            Findings of the checks before the render, left out.
+        """
+        from pandid.render.svg import _resolve_sheet
+
+        shown = self._shown()
+        if shown != self._shown_then:
+            self._rendered, self._shown_then = {}, shown
+        self._rendered[form, _resolve_sheet(None, diagram)[1], table_sheet] = [
+            i for i in self.warnings if i not in checked]
 
     def _findings(self, diagram: str | None = None,
                   show_stream_table: bool | Literal["sheet"] | None = None,
@@ -5040,12 +5092,15 @@ class Flowsheet:
                 jump_direction=jump_direction, crossing_style=crossing_style,
                 debug=debug)
             from pandid.render.svg import SvgRenderer
-            return SvgRenderer().render(
+            checked = self.warnings
+            svg = SvgRenderer().render(
                 self, show_stream_table=show_stream_table,
                 border=border, diagram=diagram, page_size=page_size,
                 connections=connections, jump_direction=jump_direction,
                 crossing_style=crossing_style, debug=debug
             )
+            self._keep_findings("svg", diagram, show_stream_table == "sheet", checked)
+            return svg
 
     def to_drawio(self, *, diagram: str | None = None,
                   page_size: str | None = None, border: str | None = None,
@@ -5094,12 +5149,15 @@ class Flowsheet:
                 border=border, page_size=page_size, connections=connections,
                 jump_direction=jump_direction, crossing_style=crossing_style)
             from pandid.render.drawio import DrawioRenderer
-            return DrawioRenderer().render(self, diagram=diagram,
+            checked = self.warnings
+            text = DrawioRenderer().render(self, diagram=diagram,
                                            page_size=page_size, border=border,
                                            connections=connections,
                                            jump_direction=jump_direction,
                                            crossing_style=crossing_style,
                                            show_stream_table=show_stream_table)
+            self._keep_findings("drawio", diagram, show_stream_table == "sheet", checked)
+            return text
 
     def render(self, path: str | Path, *, show_stream_table: bool | Literal["sheet"] = False,
                border: str | None = None,

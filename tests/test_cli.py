@@ -219,7 +219,7 @@ def test_validate_answers_about_the_drawing_it_is_told_about(tmp_path, capsys):
     assert main(["validate", "--diagram", "p&id", str(spec)]) == EXIT_OK
     out = capsys.readouterr().out
     assert "nozzles-crowded" not in out
-    assert "warning: lines-crowded: S1 and S2" in out
+    assert "warning: lines-crowded: S1 (A.outlet to M-1.in_1) and S2" in out
 
 
 def test_draw_sends_the_reader_to_validate_for_the_sheet_it_drew(tmp_path, capsys):

@@ -393,7 +393,7 @@ def test_a_placement_the_sheet_did_not_honour_is_reported():
     said = [i.message for i in fs.validate() if i.code == "pin-not-honored"]
     assert len(said) == 1, said
     assert "V-1 was pinned x=300 and is drawn at 900, 600 away" in said[0]
-    assert "something moved this unit after the solver read the pin" in said[0]
+    assert "call fs.layout() and render it again" in said[0]
 
 
 def test_a_grid_pin_the_sheet_did_not_honour_is_reported():

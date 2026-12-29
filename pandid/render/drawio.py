@@ -47,8 +47,8 @@ from pandid.render.symbols import (ARROWHEAD, _BODY_INK, _CAP_HEIGHT, STEM_FOOT,
                                    default_registry, diamond_lettering,
                                    fail_marking, overlay_boxes, wears_arrowhead)
 from pandid.render.weights import LineWeight
-from pandid.streams import PROCESS_KINDS, SIGNAL_KINDS as _SIGNAL_KINDS
-from pandid.validate import Issue
+from pandid.streams import PROCESS_KINDS, SIGNAL_KINDS as _SIGNAL_KINDS, line_name
+from pandid.validate import Issue, _redraw_cure
 
 if TYPE_CHECKING:
     from pandid.flowsheet import Flowsheet
@@ -1500,7 +1500,7 @@ class DrawioRenderer:
             self._findings.append(Issue(
                 "warning", APPROXIMATED,
                 f"{u.name} has no draw.io stencil and is exported as a stand-in, "
-                f"which loses {approx.lost}"))
+                f"which loses {approx.lost}. The SVG draws it in full"))
         self._report_reshape(u, sym, approx)
         x0, y0, x1, y1 = fit.box(unit_box(u, u.frame))
         placement, _, _ = self._placement(u, sym)
@@ -1721,7 +1721,7 @@ class DrawioRenderer:
                         "warning", APPROXIMATED,
                         f"{name or cid}: the {overlay.name} part has no draw.io "
                         f"stencil and is exported as a stand-in, which loses "
-                        f"{approx.lost}"))
+                        f"{approx.lost}. The SVG draws it in full"))
             if overlay.mirror:
                 keys.append("flipH=1")
             ox, oy, ow, oh = _placed_rect(frame, *boxes[i])
@@ -1847,17 +1847,18 @@ class DrawioRenderer:
         order, hops, lost = _hops(polylines, direction, crossing_style)
         for hop_key, cross_key, x, y in sorted(lost):
             at = f"({fmt(x, 2)}, {fmt(y, 2)})"
-            hopper, crossed = (fs.streams[k].name or f"stream {k + 1}"
-                               for k in (hop_key, cross_key))
+            pair = [fs.streams[k] for k in dict.fromkeys((hop_key, cross_key))]
+            hopper, crossed = line_name(pair[0]), line_name(pair[-1])
             self._findings.append(Issue(
                 "warning", HOP_DROPPED,
                 f"{hopper} crosses itself at {at}, and draw.io hops a line "
                 f"only over the lines written before it, never over itself; the "
-                f"crossing is exported flat" if hop_key == cross_key else
+                f"crossing is exported flat. {_redraw_cure('so that it does not', *pair)}"
+                if hop_key == cross_key else
                 f"{hopper} hops {crossed} at {at} "
                 f"on the sheet, and the two cross each other more than once, which "
                 f"draw.io cannot draw either way round; the crossing is exported "
-                f"flat"))
+                f"flat. {_redraw_cure('so that they cross once at most', *pair)}"))
         labelled: set = set()
         cells: dict = {}
         boxes: list[str] = []
