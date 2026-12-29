@@ -1819,8 +1819,8 @@ def geometry_issues(fs: "Flowsheet", *, arrows: bool = True,
                     + (f". Build {u.name} with them further apart, or put one on another "
                        f"face with {u.name}.nozzle({name!r}, ...)" if anchored else
                        "; the symbol anchors no nozzle for one of them, so both fall back "
-                       "to the centre of the box. Give the symbol registered for it a "
-                       "place for both in ports="))
+                       f"to the centre of the box. Register a symbol for {u.kind!r} "
+                       f"whose ports= places both"))
                 (errors if anchored else warnings).append(issue)
 
         # Soft: arrowheads on one face closer than MIN_NOZZLE_PITCH.
@@ -1954,18 +1954,10 @@ def geometry_issues(fs: "Flowsheet", *, arrows: bool = True,
             length = path_length(pts)
             direct = abs(dp[0] - sp[0]) + abs(dp[1] - sp[1])
             if direct > 1 and length > 3.0 * direct:
-                away = [(u, name) for u, name, end, far in ((src_u, s.source.name, src, dp),
-                                                            (dst_u, s.dest.name, dst, sp))
-                        if (far[0] - end.point[0]) * COMPASS[end.face][0]
-                        + (far[1] - end.point[1]) * COMPASS[end.face][1] < 0
-                        and len(port_faces(u, name, u.frame)) > 1]
-                turn = (f", or turn the nozzle that faces away from the other end with "
-                        f"{away[0][0].name}.nozzle({away[0][1]!r}, ...)" if away else "")
                 warnings.append(Issue("warning", "route-detour",
                                       f"stream {line_name(s)} routes {length:.0f}px for a "
                                       f"{direct:.0f}px span ({length / direct:.1f}x). "
-                                      f"{_redraw_cure('so that it takes a shorter path', s)}"
-                                      f"{turn}"))
+                                      f"{_redraw_cure('so that it takes a shorter path', s)}"))
 
         # Soft: a balloon's tap line through a unit body other than its own.
         for inst, tap, centre in tap_lines(fs):
