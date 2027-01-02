@@ -279,7 +279,7 @@ def test_an_unsettled_sheet_settles_with_the_lines_kept_where_they_are_drawn() -
     fs.route()
     fs.route_converged = False
     said = _said(fs, "route-not-settled")
-    assert "Keep each line where it is drawn with line.via(line.route.waypoints)" in said
+    assert said.endswith("with line.via(line.route.waypoints), then call fs.route()")
     assert line.route is not None
     line.via(line.route.waypoints)
     fs.route()

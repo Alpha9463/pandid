@@ -4962,8 +4962,10 @@ class Flowsheet:
 
             kind = _resolve_sheet(None, self._drawn_as if diagram is None else diagram)[1]
             for (_, drawn, _), issues in self._rendered.items():
-                found += issues if drawn == kind else []
-        return list(dict.fromkeys(found))
+                for issue in issues if drawn == kind else ():
+                    if issue not in found:
+                        found.append(issue)
+        return found
 
     def _shown(self) -> str:
         """Return everything the sheet is drawn from, as text to compare.

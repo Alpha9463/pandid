@@ -194,7 +194,7 @@ def _draw(args: argparse.Namespace) -> int:
     exported = {issue for issue in fs.warnings if issue.code.startswith("drawio-")}
     for message in sorted(issue.message for issue in exported):
         _note(f"warning: {message}")
-    found = set(fs.warnings) - exported
+    found = [issue for issue in fs.validate() if issue not in exported]
     if found:
         # Point to the validate command for the same drawing.
         sheet = f" --diagram '{args.diagram}'" if args.diagram != "pfd" else ""
