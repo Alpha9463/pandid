@@ -650,6 +650,13 @@ def test_a_search_keeps_its_choice_among_equal_paths():
         path = find_path(graph, start, goal, crossing_index=index)
         assert len(path) == 7 and corner in path, (start, goal, path)
 
+    # Pass a box in the middle on its west or north side, whichever way the line runs.
+    even = [0.0, 10.0, 20.0]
+    graph = LaneGrid(even, even, [Rect(5.0, 15.0, 5.0, 15.0)], [])
+    top, bottom, left, right = (10.0, 0.0), (10.0, 20.0), (0.0, 10.0), (20.0, 10.0)
+    for a, b, side in ((top, bottom, left), (left, right, top)):
+        assert side in find_path(graph, a, b) and side in find_path(graph, b, a)
+
 
 def test_a_recycle_search_returns_the_cheapest_path():
     """Estimate a recycle's remaining bend at the recycle's own bend cost."""
