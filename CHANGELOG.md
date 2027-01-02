@@ -34,7 +34,7 @@ Most sheets without pins draw differently from 0.2.0.
   battery limit, limit of supply, tie-in or spec break.
 - Instruments take `function=` for a function block, `taps=` for two process
   taps and `element=` for a thermowell, radar or similar. `FlowElement`
-  adds magnetic, ultrasonic, thermal mass, orifice, flume and weir types, and
+  adds magnetic, clamp-on ultrasonic, thermal mass, orifice, flume and weir types, and
   signals can be hydraulic or wireless.
 - `fs.package()` frames a package unit.
 - `fs.line_list()`, `fs.equipment_list()` and `fs.instrument_index()` return the
@@ -55,8 +55,10 @@ Most sheets without pins draw differently from 0.2.0.
   solenoid valve now draws an electric signal.
 - A `Vessel` with a `width` or `height` keeps its heads, supports and nozzles
   their own size instead of stretching them. A size too small for them is refused.
-- An inlet or outlet of a `Tank`, `Vessel` or `Block` moves to the face that draws
-  fewer bends, on pinned sheets too. Name the face to hold it: `outputs=["S"]`.
+- An inlet or outlet whose face you have not named can move to one that draws
+  fewer bends, on pinned sheets too: on a `Tank`, `Vessel` or `Block`, and the
+  feeds of a `Reactor`, `Column` or `Separator`. Hold it with
+  `tank.nozzle("outlet", "S")`.
 - `validate()` includes what the last render found, and names lines by the
   nozzles they join.
 
@@ -92,8 +94,8 @@ These are removed in 0.4.0.
 
 - Pinning a unit leaves the units around it in place as far as it can, and
   `pin(row=)` is kept across columns.
-- A loop is always cut at its `draw_as_recycle` line, and a sheet folds only
-  where it is too wide for one band.
+- A loop is always cut at its `draw_as_recycle` line, and wide sheets fold into
+  bands less often.
 - Balloons tap the line or equipment they measure, and keep off pipes, motors and
   other units.
 - Lines make fewer needless turns and crossings, and keep clear of equipment.
