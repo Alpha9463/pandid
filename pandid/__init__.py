@@ -85,7 +85,8 @@ Layout:
   unit whose order matters; unit.frame.col and .row are as drawn.
 - Wrong place: x= alone slides the whole sheet and y= may shift other units,
   so render, hold the equipment where it is drawn, then move one unit. Its
-  valves and balloons go with it::
+  valves and balloons go with it; those elsewhere may shift. A small y= move
+  puts a step in a level line::
 
     for unit in fs.units:
         if unit.frame.col is not None:  # equipment, not valves or balloons

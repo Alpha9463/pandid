@@ -72,12 +72,17 @@ def test_the_guide_example_draws_a_clean_sheet(tmp_path, monkeypatch):
     assert (tmp_path / "cooler.svg").is_file()
     assert fs.validate() == []
     before = _at(fs)
+    equipment = {u.name for u in fs.units if u.frame and u.frame.col is not None}
     _run(_example(2), namespace)
     fs.render("moved.svg", diagram="p&id")
     moved = _moved(before, fs)
     assert moved["P-101"] == moved["PI-102"] == (40, 0)
     assert moved.keys() <= {"P-101", "PI-102", "FT-101", "FIC-101"}
     assert fs.validate() == []
+    pump = next(u for u in fs.units if u.name == "P-101")
+    pump.pin(port=None, y=before["P-101"][1] + 60)
+    fs.route()
+    assert {n for n in _moved(before, fs) if n in equipment} == {"P-101"}
 
 
 def test_the_layout_snippet_moves_only_the_unit_it_names(tmp_path, monkeypatch):
@@ -182,6 +187,20 @@ def test_a_balloon_moves_by_face_on_a_held_sheet():
     fs.route()
     assert _moved(before, fs).keys() == {"PI-101"}
     assert _at(fs)["PI-101"][1] > _at(fs)["P-1A"][1]
+
+
+def test_the_attach_advice_keeps_what_a_balloon_is():
+    """Check a balloon moved by the guide's ``attach()`` call keeps its relation and offset."""
+    fs, duty, _, _ = _pumps()
+    note = fs.add_instrument("PI", 101, near=duty, face="N", offset=70)
+    _hold(fs)
+    above = _at(fs)["PI-101"][1]
+    note.attach(duty, face="S", offset=70, relation="near")
+    fs.route()
+    assert (note.relation, note.offset) == ("near", 70)
+    assert _at(fs)["PI-101"][1] > above
+    note.attach(duty, face="S")
+    assert (note.relation, note.offset) == ("sensing", 45)
 
 
 def test_via_points_stay_when_the_unit_moves():

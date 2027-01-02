@@ -272,17 +272,19 @@ fs.render("pumps.svg", diagram="p&id")
 The pump's valves, balloons, motor and end fittings go with it. Write further
 changes below the loop; one above it changes the drawing being held. Hold before
 adding a unit, too: the new one goes where there is room. Add a valve station
-before, since held equipment makes no room for it. Holding can add a
-`run-off-elevation` finding for a small step that was already drawn.
+before, since held equipment makes no room for it. A small `y=` move puts a step
+in a line that was level.
 
 ### The order to work in
 
-1. Connect everything, valves and balloons included, since they take room.
+1. Connect everything, valves and balloons included.
 2. Render, call `fs.validate()` and look at the drawing.
 3. Mark recycles.
 4. Order units with `col=` and `row=`.
 5. Hold the drawing, then place units with `x=` and `y=`, and move balloons with
-   `attach()`.
+   `attach()`. It sets the balloon afresh: pass any `at=`, `offset=` or `angle=`
+   you want to keep, and `relation="near"` or `relation="acting_on"` if it was
+   added that way.
 6. Draw lines with `via()`.
 
 | Problem | First call to try |
@@ -291,7 +293,7 @@ before, since held equipment makes no room for it. Holding can add a
 | A line through a unit it does not join | On a held sheet, `unit.pin(x=..., y=...)`, clear of the line |
 | A small step in a line | `unit.pin(port="inlet", y=...)`, level with the nozzle at the other end |
 | Two lines too close, or a detour | `line.via([...])`; if the line has a valve or fitting, `pin()` a unit it joins |
-| A balloon's tap line along the wrong line | `balloon.attach(unit, face=...)` or `balloon.attach(line, at=...)`, then `offset=`; if it is pinned, `pin(x=..., y=...)` |
+| A balloon's tap line along the wrong line | `balloon.attach(unit, face=..., offset=...)` or `balloon.attach(line, at=..., offset=...)`, with its `relation=` as in step 5; if it is pinned, `pin(x=..., y=...)` |
 | A unit off the top or left of the sheet | `unit.pin(port=None, x=..., y=...)`, 0 or more |
 
 ## Placement
