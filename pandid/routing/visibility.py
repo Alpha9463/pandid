@@ -194,10 +194,10 @@ class LaneGrid:
         m, n = self.node(a), self.node(b)
         if m is None or n is None:
             return ()
-        m, n = min(m, n), max(m, n)
-        if n == m + 1 and a[1] == b[1]:
-            return 4 * m + 1, 4 * n
-        return (4 * m + 3, 4 * n + 2) if n == m + len(self.xs) else ()
+        for d, step in enumerate((-1, 1, -len(self.xs), len(self.xs))):
+            if n == m + step and (a[1] == b[1]) is (d < 2):
+                return 4 * m + d, 4 * n + (d ^ 1)
+        return ()
 
 
 def hugging_edges(grid: LaneGrid, bodies: List[Tuple["Unit", Rect]]) -> Dict[int, Set[int]]:

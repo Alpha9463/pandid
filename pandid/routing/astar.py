@@ -4,7 +4,7 @@ import bisect
 import heapq
 import math
 from dataclasses import dataclass, field
-from typing import Dict, List, Literal, Optional, Tuple
+from typing import Dict, List, Literal, Optional, Sequence, Tuple
 from pandid.portgeom import COMPASS
 from pandid.routing.visibility import DIRECTIONS, LaneGrid
 
@@ -14,8 +14,8 @@ BEND_PENALTY = 500.0
 Axis = Literal["h", "v"]
 
 
-#: Spans ``(lo, hi)`` of lines, by the index of a lane.
-_Spans = Dict[int, List[Tuple[float, float]]]
+#: Spans ``(lo, hi)`` of the lines at each lane.
+_Spans = List[Sequence[Tuple[float, float]]]
 
 
 CROSSING_PENALTY = 10.0
@@ -241,26 +241,26 @@ def _by_lane(lines: Dict[float, List[Tuple[float, float]]], lanes: List[float],
 
     Returns
     -------
-    tuple[dict[int, list], dict[int, list]]
-        Spans by the lane they lie on, and by the lane before the gap
-        they lie in.
+    tuple[list[Sequence], list[Sequence]]
+        Spans on each lane, and between each lane and the next.
     """
-    on: _Spans = {}
-    between: _Spans = {}
+    on: _Spans = [()] * len(lanes)
+    between: _Spans = [()] * len(lanes)
     for track, spans in lines.items():
         if track in index:
             on[index[track]] = spans
-        else:
-            between.setdefault(bisect.bisect_left(lanes, track) - 1, []).extend(spans)
+        elif lanes and lanes[0] < track < lanes[-1]:
+            gap = bisect.bisect_left(lanes, track) - 1
+            between[gap] = (*between[gap], *spans)
     return on, between
 
 
-def _around(spans: List[Tuple[float, float]], at: float) -> int:
+def _around(spans: Sequence[Tuple[float, float]], at: float) -> int:
     """Count the spans that strictly contain a coordinate.
 
     Parameters
     ----------
-    spans : list[tuple[float, float]]
+    spans : Sequence[tuple[float, float]]
         Spans ``(lo, hi)``.
     at : float
         Coordinate.
@@ -446,11 +446,11 @@ def find_path(
             if d < 2:
                 gap = col - back
                 cost = g + (xs[gap + 1] - xs[gap])
-                crossed, at = in_col_gap.get(gap), y
+                crossed, at = in_col_gap[gap], y
             else:
                 gap = row - back
                 cost = g + (ys[gap + 1] - ys[gap])
-                crossed, at = in_row_gap.get(gap), x
+                crossed, at = in_row_gap[gap], x
             penalty = penalties.get(4 * node + d)
             if penalty:
                 cost += penalty
@@ -459,7 +459,7 @@ def find_path(
 
             # Charge passing straight through another line's arrowhead.
             if d == came:
-                crossed = head_on_col.get(col) if d < 2 else head_on_row.get(row)
+                crossed = head_on_col[col] if d < 2 else head_on_row[row]
                 if crossed:
                     cost += NOZZLE_PENALTY * _around(crossed, at)
 
@@ -471,7 +471,7 @@ def find_path(
                     cost += 100000.0
 
             if d == came:
-                crossed = on_col.get(col) if d < 2 else on_row.get(row)
+                crossed = on_col[col] if d < 2 else on_row[row]
                 if crossed:
                     cost += CROSSING_PENALTY * _around(crossed, at)
             elif came < 4:
