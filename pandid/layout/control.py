@@ -385,6 +385,24 @@ def _flaws(fs: "Flowsheet", full: bool = False) -> "Counter[str]":
         annotation, so a drawing that draws anything new over one grows
         a count.
     """
+    return fs._once(f"flaws, full={full}", lambda: _count_flaws(fs, full))
+
+
+def _count_flaws(fs: "Flowsheet", full: bool) -> "Counter[str]":
+    """Count what :func:`_flaws` returns.
+
+    Parameters
+    ----------
+    fs : Flowsheet
+        Routed sheet.
+    full : bool
+        Count shared runs per straight run rather than per segment.
+
+    Returns
+    -------
+    Counter[str]
+        The counts.
+    """
     from collections import Counter
 
     from pandid.layout.attach import stream_path
@@ -442,9 +460,7 @@ def _flaws(fs: "Flowsheet", full: bool = False) -> "Counter[str]":
         flaws["tap-through-tag"] += sum(polyline_crosses_box(route, h) for h in halos)
     runs = [(k, a, b) for k, points in enumerate(lines + [route for _, route in taps])
             for a, b in (_straight_runs(points) if full else zip(points, points[1:]))]
-    flaws["line-on-line"] = sum(
-        _shared(a, b, c, d) for i, (k, a, b) in enumerate(runs)
-        for m, c, d in runs[i + 1:] if m != k)
+    flaws["line-on-line"] = _shared_pairs(runs)
     flaws.update(f"covered {kind} {key}" for kind, key in covered(fs))
     return flaws
 
@@ -588,6 +604,32 @@ def _shared(a: tuple[float, float], b: tuple[float, float],
             hi = min(max(a[along], b[along]), max(c[along], d[along]))
             return hi - lo > 1
     return False
+
+
+def _shared_pairs(runs: list[tuple[int, tuple[float, float], tuple[float, float]]]) -> int:
+    """Count the pairs of runs of different lines that :func:`_shared` finds.
+
+    Parameters
+    ----------
+    runs : list[tuple[int, tuple[float, float], tuple[float, float]]]
+        Each run as its line's number and its two ends.
+
+    Returns
+    -------
+    int
+        Number of pairs.
+    """
+    pairs = 0
+    for along, across in ((0, 1), (1, 0)):
+        tracks = sorted((a[across], min(a[along], b[along]), max(a[along], b[along]), k)
+                        for k, a, b in runs if abs(a[across] - b[across]) < 1)
+        for i, (track, lo, hi, k) in enumerate(tracks):
+            for j in range(i + 1, len(tracks)):
+                other, start, end, m = tracks[j]
+                if other - track >= 1:
+                    break
+                pairs += m != k and min(hi, end) - max(lo, start) > 1
+    return pairs
 
 
 def _spot(fs: "Flowsheet", inst: "Unit", w: float, h: float,
