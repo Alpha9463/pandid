@@ -234,17 +234,35 @@ def test_a_row_pin_with_one_unit_too_many_above_it_names_that_unit() -> None:
     assert "pin-not-honored" not in _codes(_column(T2={"row": 1}, T1={"row": 2}))
 
 
-def test_row_pins_in_different_drawn_columns_are_not_compared() -> None:
-    fs = P.Flowsheet("columns")
-    a, b = fs.add(P.Tank("A")).pin(row=0), fs.add(P.Tank("B")).pin(row=1)
-    fs.connect(a.outlet, b.in_1)
+def _level(a: dict[str, Any], b: dict[str, Any]) -> P.Flowsheet:
+    """Build two units of two columns that row order would draw with lines crossing."""
+    fs = P.Flowsheet("level")
+    first = fs.add(P.Block("A", inputs=[], outputs=["E", "E"])).pin(**a)
+    second = fs.add(P.Block("B", inputs=["W"], outputs=["E"])).pin(**b)
+    last = fs.add(P.Block("C", inputs=["W", "W"], outputs=[]))
+    fs.connect(first.ports["out_1"], second.ports["in_1"])
+    fs.connect(second.ports["out_1"], last.ports["in_1"])
+    fs.connect(first.ports["out_2"], last.ports["in_2"])
     fs.route()
-    assert a.frame is not None and b.frame is not None and a.frame.col != b.frame.col
-    b.frame, a.frame = (
-        replace(b.frame, y=a.frame.y),
-        replace(a.frame, y=a.frame.y + 200),
+    return fs
+
+
+def test_a_row_order_broken_across_columns_is_reported_with_both_ways_out() -> None:
+    said = _said(_level({"row": 1}, {"row": 2}), "pin-not-honored")
+    assert said == (
+        "A was pinned row=1, above B's row=2, and is not drawn so. With no col=, row= orders "
+        "units down the whole sheet. If the order of these two does not matter, give each its "
+        "column: call A.pin(col=0) and B.pin(col=1). If it does, place both by coordinate "
+        "instead: call A.pin(y=...), above B.pin(y=...)"
     )
-    assert "pin-not-honored" not in _codes(fs)
+    for a, b in [
+        ({"row": 1, "col": 0}, {"row": 2, "col": 1}),
+        ({"row": 1, "y": 50}, {"row": 2, "y": 250}),
+    ]:
+        fs = _level(a, b)
+        assert "pin-not-honored" not in _codes(fs)
+        for unit, pins in zip(fs.units, (a, b)):
+            assert all(getattr(unit.frame, k) == v for k, v in pins.items())
 
 
 def test_a_row_pin_under_a_unit_pinned_by_height_says_to_pin_its_height() -> None:

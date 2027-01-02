@@ -489,7 +489,7 @@ def test_row_only_pins_order_a_train_across_three_layers() -> None:
 
 
 def test_row_only_pins_hold_level_where_row_order_would_cross_lines() -> None:
-    """Keep units of two columns level where their row order would cross lines."""
+    """Keep a drawing whose row order crosses lines, reporting the row pin it breaks."""
     fs = Flowsheet("Row pins")
     a = fs.add(Block("A", inputs=[], outputs=["E", "E"])).pin(row=1)
     b = fs.add(Block("B", inputs=["W"], outputs=["E"])).pin(row=2)
@@ -500,8 +500,7 @@ def test_row_only_pins_hold_level_where_row_order_would_cross_lines() -> None:
     fs.route()
 
     assert measure_final(fs).crossings == 0
-    assert a.frame is not None and b.frame is not None and a.frame.col != b.frame.col
-    assert not [i for i in fs.validate() if i.code == "pin-not-honored"]
+    assert [i for i in fs.validate() if i.code == "pin-not-honored"]
 
 
 def test_row_and_column_pins_in_different_columns_stay_level() -> None:

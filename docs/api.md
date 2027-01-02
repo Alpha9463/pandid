@@ -210,7 +210,7 @@ only the coordinates or nozzles that need manual control.
 
 | Call | Effect |
 |---|---|
-| `unit.pin(x=..., y=...)` | Fix either or both coordinates. `col=` puts the unit in a flow column, counted west to east; `row=` orders the units pinned by it down their column, 0 the top, so pin every unit whose order matters; `validate()` reports a row the drawing does not keep as `pin-not-honored`. |
+| `unit.pin(x=..., y=...)` | Fix either or both coordinates. `col=` puts the unit in a flow column, counted west to east; `row=` orders the units pinned by it, 0 the top: with `col=`, down that column only; with no `col=`, down the whole sheet, so `pin(row=0)` is drawn above `pin(row=1)` in another column. Pin every unit whose order matters; `validate()` reports a row the drawing does not keep as `pin-not-honored`. |
 | `unit.pin(port="feed", x=..., y=...)` | Place a specified port at a coordinate. |
 | `unit.pin(orientation=..., mirrored=...)` | Turn or mirror the symbol. |
 | `unit.nozzle("feed", "W")` | Require a port on a compass face. |

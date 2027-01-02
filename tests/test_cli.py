@@ -235,7 +235,12 @@ def test_draw_sends_the_reader_to_validate_for_the_sheet_it_drew(tmp_path, capsy
 
 
 @pytest.mark.parametrize(
-    ("table", "count"), [([], "2 warnings"), (["--stream-table"], "1 warning")]
+    ("table", "count"),
+    [
+        ([], "2 warnings"),
+        (["--stream-table"], "1 warning"),
+        (["--stream-table", "sheet"], "2 warnings"),
+    ],
 )
 def test_the_validate_hint_after_draw_reports_every_warning_draw_counted(
     tmp_path, capsys, table, count

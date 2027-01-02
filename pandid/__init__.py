@@ -10,11 +10,12 @@ Before you start:
    raises ValueError when it finds an error. fs.validate() uses the rules
    of the last render, a PFD's before any. Until you render, and again
    after each edit, it misses findings only a render makes, such as a
-   label over a balloon. What only a draw.io file loses is in fs.warnings
-   alone. Act on every finding, warnings too, then open the drawing and
-   look for lines through units, crowded labels and balloons on the wrong
-   line. Render again after each round of edits, and repeat until
-   fs.validate() returns [] and the drawing reads right.
+   label over a balloon. What a draw.io file cannot draw,
+   drawio-approximated, is only in fs.warnings. Act on every finding,
+   warnings too, then open the drawing and look for lines through units,
+   crowded labels and balloons on the wrong line. Render again after each
+   round of edits, and repeat until fs.validate() returns [] and the
+   drawing reads right.
 
 Model: a Flowsheet holds units (equipment, valves, instruments, and the
 Feed and Product flags where lines enter and leave the sheet); import

@@ -1698,29 +1698,35 @@ def geometry_issues(fs: "Flowsheet", *, arrows: bool = True,
                 warnings.append(Issue("warning", "pin-not-honored", f"{said}. {cure}"))
 
         # Grid pins in order: a lower col is drawn further west, and a
-        # lower row higher up its column.
+        # lower row higher, down its column or, with no col, the sheet.
         graded = [(u, pin) for u in placed
                   if u.kind != "instrument" and (pin := u._pin) is not None]
         for a, pa in graded:
             for b, pb in graded:
                 fa, fb = a.frame, b.frame
                 assert fa is not None and fb is not None
+                apart = ""
                 if (pa.col is not None and pb.col is not None and pa.x is None and pb.x is None
                         and pa.col < pb.col and fa.cx >= fb.cx):
                     said = (f"{a.name} was pinned col={pa.col}, west of {b.name}'s "
                             f"col={pb.col}, and is not drawn so")
                     axis, side = "x", "left of"
                 elif (pa.row is not None and pb.row is not None and pa.y is None and pb.y is None
-                      and (fa.col == fb.col and fa.col is not None
-                           and pa.x is None and pb.x is None if notes else pa.col == pb.col)
+                      and (pa.col == pb.col or notes and fa.col is not None and fa.col == fb.col
+                           and pa.x is None and pb.x is None)
                       and pa.row < pb.row and fa.cy >= fb.cy):
                     said = (f"{a.name} was pinned row={pa.row}, above {b.name}'s "
                             f"row={pb.row}, and is not drawn so")
                     axis, side = "y", "above"
+                    if pa.col is None and pb.col is None and fa.col != fb.col:
+                        apart = (f"With no col=, row= orders units down the whole sheet. If the "
+                                 f"order of these two does not matter, give each its column: "
+                                 f"call {a.name}.pin(col={fa.col}) and {b.name}.pin(col={fb.col}). "
+                                 f"If it does, place")
                 else:
                     continue
                 warnings.append(Issue("warning", "pin-not-honored",
-                                      f"{said}. Place both by coordinate instead: call "
+                                      f"{said}. {apart or 'Place'} both by coordinate instead: call "
                                       f"{_corner_pin(a, f'{axis}=...')}, {side} "
                                       f"{_corner_pin(b, f'{axis}=...')}"))
         if notes:
