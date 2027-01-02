@@ -4933,8 +4933,9 @@ class Flowsheet:
         such as ``label-over-line``, are those of the last SVG (or PDF or
         PNG) and the last draw.io render of this diagram type and of its
         table sheet, each once, until the sheet is edited or laid out
-        again; before such a render there are none. Nothing is drawn or
-        changed. See :mod:`pandid.validate`.
+        again; before such a render there are none. What the draw.io
+        format cannot draw, ``drawio-approximated``, is in ``warnings``
+        only. Nothing is drawn or changed. See :mod:`pandid.validate`.
 
         Parameters
         ----------
@@ -4961,8 +4962,8 @@ class Flowsheet:
 
             kind = _resolve_sheet(None, self._drawn_as if diagram is None else diagram)[1]
             for (_, drawn, _), issues in self._rendered.items():
-                found += [i for i in issues if drawn == kind and i not in found]
-        return found
+                found += issues if drawn == kind else []
+        return list(dict.fromkeys(found))
 
     def _shown(self) -> str:
         """Return everything the sheet is drawn from, as text to compare.
@@ -4971,10 +4972,13 @@ class Flowsheet:
         -------
         str
             ``repr()`` of the public attributes of the sheet but
-            ``warnings``, and of every attribute of its units, streams,
-            packages and loops, their frames and routes included.
+            ``warnings``, of the settings that choose faces and numbers,
+            and of every attribute of its units, streams, packages and
+            loops, their frames and routes included.
         """
         return repr([{k: v for k, v in vars(self).items() if k[0] != "_" and k != "warnings"},
+                     self.auto_faces, self.stream_naming_scheme, self.stream_number_start,
+                     self.line_number_start,
                      *map(vars, (*self.units, *self.streams, *self.packages, *self.loops))])
 
     def _keep_findings(self, form: str, diagram: str | None, table_sheet: bool,
@@ -4990,7 +4994,8 @@ class Flowsheet:
         table_sheet : bool
             Whether the render drew the table sheet.
         checked : list[Issue]
-            Findings of the checks before the render, left out.
+            Findings left out: those of the checks before the render,
+            and those no edit to the sheet clears.
         """
         from pandid.render.svg import _resolve_sheet
 
@@ -5148,7 +5153,7 @@ class Flowsheet:
                 diagram=diagram, check=check, show_stream_table=show_stream_table,
                 border=border, page_size=page_size, connections=connections,
                 jump_direction=jump_direction, crossing_style=crossing_style)
-            from pandid.render.drawio import DrawioRenderer
+            from pandid.render.drawio import APPROXIMATED, DrawioRenderer
             checked = self.warnings
             text = DrawioRenderer().render(self, diagram=diagram,
                                            page_size=page_size, border=border,
@@ -5156,6 +5161,7 @@ class Flowsheet:
                                            jump_direction=jump_direction,
                                            crossing_style=crossing_style,
                                            show_stream_table=show_stream_table)
+            checked = checked + [i for i in self.warnings if i.code == APPROXIMATED]
             self._keep_findings("drawio", diagram, show_stream_table == "sheet", checked)
             return text
 

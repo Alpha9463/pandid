@@ -7,7 +7,6 @@ import difflib
 import shutil
 import sys
 from collections.abc import Sequence
-from contextlib import suppress
 from pathlib import Path
 
 from pandid import __version__, spec, units
@@ -222,19 +221,24 @@ def _validate(args: argparse.Namespace) -> int:
     ImportError
         If PyYAML is needed and not installed.
     ValueError
-        If the spec is invalid or layout or routing refuses it.
+        If the spec is invalid or layout, routing or the render refuses it.
     """
     fs = _load(args.spec)
     # The geometric checks measure the routed frames.
     fs.route()
     issues = fs.validate(diagram=args.diagram, show_stream_table=args.stream_table)
+    refusal = None
     if not any(issue.severity == "error" for issue in issues):
-        # Draw the sheet for the findings a render makes, where it can be drawn.
-        with suppress(ValueError):
+        # Draw the sheet for the findings a render makes.
+        try:
             fs.to_svg(diagram=args.diagram, show_stream_table=args.stream_table, check=False)
+        except ValueError as error:
+            refusal = error
         issues = fs.validate(diagram=args.diagram, show_stream_table=args.stream_table)
     for issue in issues:
         print(f"{issue.severity}: {issue.code}: {issue.message}")
+    if refusal is not None:
+        raise refusal
     errors = sum(1 for issue in issues if issue.severity == "error")
     warnings = len(issues) - errors
     if not issues:

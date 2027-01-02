@@ -1,12 +1,13 @@
 """What validate() reports after a render, and that following a finding's advice clears it."""
 
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
 import pandid as P
-from pandid.cli import EXIT_OK, main
+from pandid.cli import EXIT_FAILED, EXIT_OK, main
 
 
 def _codes(fs: P.Flowsheet, **kw: Any) -> list[str]:
@@ -55,6 +56,10 @@ def test_a_render_finding_is_in_validate_once_until_the_sheet_is_edited() -> Non
         lambda fs: fs.streams[0].via([(150, 60)]),
         lambda fs: setattr(fs.units[2], "fail", "open"),
         lambda fs: setattr(fs.stream_labels, "enclosure", "box"),
+        lambda fs: setattr(fs, "auto_faces", False),
+        lambda fs: setattr(fs, "stream_naming_scheme", "L{n}"),
+        lambda fs: setattr(fs, "stream_number_start", 50),
+        lambda fs: setattr(fs, "line_number_start", 50),
     ],
 )
 def test_every_kind_of_edit_drops_the_findings_of_the_render(
@@ -86,6 +91,40 @@ def test_validate_keeps_the_table_sheets_findings_beside_the_diagrams() -> None:
     assert {"label-over-balloon", "table-sheet-unnumbered"} <= set(_codes(fs))
 
 
+def test_validate_lists_a_finding_of_both_formats_once() -> None:
+    fs = P.Flowsheet("dense")
+    for i, (y, x) in enumerate([(100, 60), (112, 60)]):
+        feed = fs.add(P.Feed(f"F{i}")).pin(x=x, y=y * 3)
+        product = fs.add(P.Product(f"P{i}")).pin(x=300, y=y * 3)
+        fs.connect(feed.outlet, product.inlet, name=f"LONG-NUMBER-{i}")
+    fs.stream_labels.enclosure = "circle"
+    fs.to_svg(check=False)
+    svg = {i.message for i in fs.warnings if i.code.startswith("enclosure-over-")}
+    fs.to_drawio(check=False)
+    assert svg and svg == {i.message for i in fs.warnings if i.code.startswith("enclosure-over-")}
+    found = [i.message for i in fs.validate() if i.code.startswith("enclosure-over-")]
+    assert sorted(found) == sorted(svg)
+
+
+def test_validate_leaves_out_what_only_the_draw_io_export_loses() -> None:
+    fs = P.Flowsheet("approximated")
+    valve = fs.add(P.Valve("XV-1", actuator="piston"))
+    fs.connect(fs.add(P.Feed("F")).outlet, valve.inlet)
+    fs.connect(valve.outlet, fs.add(P.Product("P")).inlet)
+    fs.to_drawio(diagram="p&id")
+    assert "drawio-approximated" in [i.code for i in fs.warnings]
+    assert fs.validate() == []
+
+
+def test_validate_judges_the_stream_table_it_is_asked_about_not_the_one_last_drawn() -> None:
+    fs = P.Flowsheet("table")
+    line = fs.connect(fs.add(P.Feed("F")).outlet, fs.add(P.Product("P")).inlet)
+    line.properties = {"Flow (kg/h)": "100"}
+    fs.to_svg()
+    assert _codes(fs) == ["stream-table-undrawn"]
+    assert _codes(fs, show_stream_table=True) == []
+
+
 def test_a_label_over_a_balloon_clears_with_the_offset_it_names() -> None:
     fs = _labelled()
     fs.to_svg(diagram="p&id")
@@ -106,6 +145,24 @@ def test_the_command_line_validates_the_findings_of_a_render(
     assert main(["validate", "--diagram", "p&id", str(spec)]) == EXIT_OK
     assert "label-over-balloon" in capsys.readouterr().out
     assert [p.name for p in tmp_path.iterdir()] == ["labelled.json"]
+
+
+def test_the_command_line_refuses_the_table_sheet_draw_refuses(
+    tmp_path: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+
+    fs = _labelled()
+    fs.title_block = P.TitleBlock(drawing_number="PID-1")
+    fs.stream_table.sheet_drawing_number = "PID-1"
+    fs.streams[0].properties = {"Flow (kg/h)": "100"}
+    spec = tmp_path / "numbered.json"
+    spec.write_text(json.dumps(fs.to_dict()), encoding="utf-8")
+    said = []
+    for command in (["draw", "-o", str(tmp_path / "x.svg")], ["validate"]):
+        assert main([*command, "--stream-table", "sheet", "--", str(spec)]) == EXIT_FAILED
+        said.append(capsys.readouterr().err)
+    assert "PID-1" in said[0] and said[0] == said[1]
 
 
 # --- row pins -----------------------------------------------------------------
@@ -153,6 +210,26 @@ def test_a_row_pin_the_drawing_keeps_is_not_reported(pins: dict[str, dict[str, A
 
 
 # --- advice that clears its finding -------------------------------------------
+
+
+def test_a_row_pin_with_one_unit_too_many_above_it_names_that_unit() -> None:
+    said = _said(_column(T2={"row": 1}), "pin-not-honored")
+    assert said.startswith("T2 was pinned row=1 and is drawn below T0 and T1.")
+    assert said.endswith("call T1.pin(row=2)")
+    assert "pin-not-honored" not in _codes(_column(T2={"row": 1}, T1={"row": 2}))
+
+
+def test_row_pins_in_different_drawn_columns_are_not_compared() -> None:
+    fs = P.Flowsheet("columns")
+    a, b = fs.add(P.Tank("A")).pin(row=0), fs.add(P.Tank("B")).pin(row=1)
+    fs.connect(a.outlet, b.in_1)
+    fs.route()
+    assert a.frame is not None and b.frame is not None and a.frame.col != b.frame.col
+    b.frame, a.frame = (
+        replace(b.frame, y=a.frame.y),
+        replace(a.frame, y=a.frame.y + 200),
+    )
+    assert "pin-not-honored" not in _codes(fs)
 
 
 def test_a_row_pin_under_a_unit_pinned_by_height_says_to_pin_its_height() -> None:

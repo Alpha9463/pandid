@@ -1598,7 +1598,7 @@ def geometry_issues(fs: "Flowsheet", *, arrows: bool = True,
         cures = [_move_cure(off[0])] if off else []
         which = "signal line" if any(s._logical_segments for s in fs.streams) else "line"
         cures.append(f"Keep each {which} where it is drawn with "
-                     f"line.via(line.route.waypoints)")
+                     f"line.via(line.route.waypoints), then call fs.route()")
         warnings.append(Issue(
             "warning", "route-not-settled",
             f"balloons and lines were still moving each other after {MAX_PLACEMENT_PASSES} "
@@ -1711,8 +1711,8 @@ def geometry_issues(fs: "Flowsheet", *, arrows: bool = True,
                             f"col={pb.col}, and is not drawn so")
                     axis, side = "x", "left of"
                 elif (pa.row is not None and pb.row is not None and pa.y is None and pb.y is None
-                      and (pa.col == pb.col or notes and fa.col is not None and fa.col == fb.col
-                           and pa.x is None and pb.x is None)
+                      and (fa.col == fb.col and fa.col is not None
+                           and pa.x is None and pb.x is None if notes else pa.col == pb.col)
                       and pa.row < pb.row and fa.cy >= fb.cy):
                     said = (f"{a.name} was pinned row={pa.row}, above {b.name}'s "
                             f"row={pb.row}, and is not drawn so")
