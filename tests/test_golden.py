@@ -70,7 +70,7 @@ def test_a_version_bump_does_not_move_a_fixture(monkeypatch):
 
 
 _SAMPLES = _script("drawio_samples")
-_AGENT = re.compile(r'(<mxfile[^>]*agent=)"[^"]*"')
+_AGENT = re.compile(r'(<mxfile\b[^>]*\bagent=)"[^"]*"')
 
 
 @pytest.mark.parametrize("stem", sorted(_SAMPLES.SAMPLES))
@@ -79,7 +79,7 @@ def test_each_drawio_sample_is_its_example_as_exported_now(settled_gallery, stem
     fs, kwargs = copy_settled_case(settled_gallery, stem)
     exported = fs.to_drawio(**{k: v for k, v in kwargs.items() if k in _SAMPLES._EXPORTED})
     committed = (_SAMPLES.OUT / f"{stem}.drawio").read_text(encoding="utf-8")
-    assert _AGENT.sub(r"", committed) == _AGENT.sub(r"", exported), (
+    assert _AGENT.sub(r"\1", committed) == _AGENT.sub(r"\1", exported), (
         f"drawio-samples/{stem}.drawio is stale: run python scripts/drawio_samples.py"
     )
 

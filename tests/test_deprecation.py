@@ -253,42 +253,29 @@ def test_declarations_finds_a_module_constant(monkeypatch: pytest.MonkeyPatch):
 def test_the_package_declares_only_the_announced_deprecations():
     """Check that the package declares only the announced deprecations."""
     from pandid.document import _EQUIPMENT_LIST
-    from pandid.flowsheet import _CONTROLLER_AT
-    from pandid.routing import _RECOVER_EXITS, _ROUTER
     from pandid.spec import _EQUIPMENT_LIST_TYPE
-    from pandid.streams import _LINE_COMPONENTS
     from pandid.units import (
-        _AT_FACE,
         _BUTTERFLY_PNEUMATIC_VARIANT,
         _CLOSED_PNEUMATIC_BUTTERFLY,
         _CONTROL_VARIANT,
-        _DEFAULT_FACES,
         _HYDRAULIC_VARIANT,
         _JACKET_DUTY,
         _MANUAL_VARIANT,
         _MOTOR_VARIANT,
-        _PLACEMENT_HINTS,
         _SOLENOID_VARIANT,
         _VARIANT_REASSIGNED,
     )
 
     assert declarations() == {
         "pandid.document._EQUIPMENT_LIST": _EQUIPMENT_LIST,
-        "pandid.flowsheet._CONTROLLER_AT": _CONTROLLER_AT,
-        "pandid.routing._RECOVER_EXITS": _RECOVER_EXITS,
-        "pandid.routing._ROUTER": _ROUTER,
         "pandid.spec._EQUIPMENT_LIST_TYPE": _EQUIPMENT_LIST_TYPE,
-        "pandid.streams._LINE_COMPONENTS": _LINE_COMPONENTS,
-        "pandid.units._AT_FACE": _AT_FACE,
         "pandid.units._BUTTERFLY_PNEUMATIC_VARIANT": _BUTTERFLY_PNEUMATIC_VARIANT,
         "pandid.units._CLOSED_PNEUMATIC_BUTTERFLY": _CLOSED_PNEUMATIC_BUTTERFLY,
         "pandid.units._CONTROL_VARIANT": _CONTROL_VARIANT,
-        "pandid.units._DEFAULT_FACES": _DEFAULT_FACES,
         "pandid.units._HYDRAULIC_VARIANT": _HYDRAULIC_VARIANT,
         "pandid.units._JACKET_DUTY": _JACKET_DUTY,
         "pandid.units._MANUAL_VARIANT": _MANUAL_VARIANT,
         "pandid.units._MOTOR_VARIANT": _MOTOR_VARIANT,
-        "pandid.units._PLACEMENT_HINTS": _PLACEMENT_HINTS,
         "pandid.units._SOLENOID_VARIANT": _SOLENOID_VARIANT,
         "pandid.units._VARIANT_REASSIGNED": _VARIANT_REASSIGNED,
     }

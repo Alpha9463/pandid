@@ -3,8 +3,8 @@
 import html
 import math
 import re
-import warnings
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 
@@ -404,7 +404,7 @@ def test_stream_host_rejects_a_face():
     prod = fs.add(U.Product("P"))
     s = fs.connect(feed.outlet, prod.inlet)
     with pytest.raises(ValueError):
-        fs.add_instrument("FT", 1, sensing=s, at="E")
+        fs.add_instrument("FT", 1, sensing=s, at="E")  # type: ignore[arg-type]
     with pytest.raises(ValueError):
         fs.add_instrument("FT", 2, sensing=s, at=1.4)
 
@@ -493,39 +493,20 @@ def test_a_balloon_on_a_line_has_a_fraction_and_no_face():
     assert fs.add_instrument("FT", 2, sensing=line).at == 0.5
 
 
-_AT_A_FACE = {
-    "add_instrument": lambda fs, drum, fe: fs.add_instrument("LT", 101, sensing=drum, at="N"),
-    "add_balloon": lambda fs, drum, fe: fs.add_balloon(fe, at="N"),
-    "attach": lambda fs, drum, fe: fs.add(U.Instrument("LT", 101)).attach(drum, at="N"),
-}
-
-
-@pytest.mark.parametrize("entry", sorted(_AT_A_FACE))
-def test_a_face_given_as_at_warns_at_the_authors_line(entry: str, same_file):
-    """Check that ``at=`` given a face warns once, at the caller's line, and places by face."""
+@pytest.mark.parametrize("side", ["N", "top"])
+def test_a_side_of_a_unit_given_as_at_is_refused_and_names_face(side: str):
+    """Check that ``at=`` given a side of a unit raises and leaves the sheet unchanged."""
     fs, drum, fe, _ = _hosts()
-    with pytest.warns(DeprecationWarning, match="use face='N'") as caught:
-        inst = _AT_A_FACE[entry](fs, drum, fe)
-    assert len(caught) == 1
-    assert same_file(caught[0].filename) == same_file(__file__)
-    assert (inst.at, inst.face) == (None, "N")
-    found = [i.message for i in fs.validate() if i.code == "deprecated"]
-    assert found == [str(caught[0].message)]
-    assert found[0].startswith(f"{inst.name}: ")
-
-
-def test_a_face_given_as_at_is_placed_where_face_puts_it():
-    old, old_drum, _, _ = _hosts()
-    with pytest.warns(DeprecationWarning):
-        old_lt = old.add_instrument("LT", 101, sensing=old_drum, at="N", offset=60)
-    new, new_drum, _, _ = _hosts()
-    new_lt = new.add_instrument("LT", 101, sensing=new_drum, face="N", offset=60)
-    old.route()
-    new.route()
-    assert new_drum.frame is not None and new_lt.tap is not None
-    assert new_lt.tap[1] == pytest.approx(new_drum.frame.y)
-    assert old_lt.tap == new_lt.tap
-    assert old.to_svg() == new.to_svg()
+    lt = fs.add_instrument("LT", 100, sensing=drum, face="W")
+    before = fs.to_dict()
+    old: dict[str, Any] = {"at": side}
+    with pytest.raises(ValueError, match="V-101 is a unit; give face="):
+        fs.add_instrument("LT", 101, sensing=drum, **old)
+    with pytest.raises(ValueError, match="V-101 is a unit; give face="):
+        lt.attach(drum, **old)
+    with pytest.raises(ValueError, match="FE-303 is a unit; give face="):
+        fs.add_balloon(fe, **old)
+    assert fs.to_dict() == before
 
 
 _REFUSED = {
@@ -536,10 +517,6 @@ _REFUSED = {
     "both on a line": (
         lambda fs, lt, drum, fe, line: fs.add_instrument("FT", 1, sensing=line, at=0.5, face="N"),
         "is a line, so give at= alone",
-    ),
-    "both on a balloon's element": (
-        lambda fs, lt, drum, fe, line: fs.add_balloon(fe, at="N", face="N"),
-        "FE-303 is a unit, so give face= alone",
     ),
     "both on attach": (
         lambda fs, lt, drum, fe, line: lt.attach(drum, at="N", face="N"),
@@ -553,8 +530,8 @@ _REFUSED = {
         lambda fs, lt, drum, fe, line: lt.attach(line, face="N"),
         "is a line; give at=",
     ),
-    "an old face on a taken tag": (
-        lambda fs, lt, drum, fe, line: fs.add_instrument("LT", 100, sensing=drum, at="S"),
+    "a taken tag": (
+        lambda fs, lt, drum, fe, line: fs.add_instrument("LT", 100, sensing=drum, face="S"),
         "already exists",
     ),
     "at and face with no host": (
@@ -569,24 +546,17 @@ _REFUSED = {
         lambda fs, lt, drum, fe, line: fs.add_instrument("LT", 1, at=0.5),
         "no host for at=",
     ),
-    "an old face with no host": (
-        lambda fs, lt, drum, fe, line: fs.add_instrument("LT", 1, at="S"),
-        "no host for at=",
-    ),
 }
 
 
 @pytest.mark.parametrize("case", sorted(_REFUSED))
-def test_a_refused_face_leaves_the_sheet_unchanged_and_warns_nothing(case: str):
+def test_a_refused_face_leaves_the_sheet_unchanged(case: str):
     fs, drum, fe, line = _hosts()
     lt = fs.add_instrument("LT", 100, sensing=drum, face="W")
     before = _placement(fs)
     call, match = _REFUSED[case]
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        with pytest.raises(ValueError, match=match):
-            call(fs, lt, drum, fe, line)
-    assert caught == []
+    with pytest.raises(ValueError, match=match):
+        call(fs, lt, drum, fe, line)
     assert _placement(fs) == before
 
 
@@ -603,57 +573,18 @@ _BAD_ATTACH = {
     "a negative offset": lambda lt, drum, line: lt.attach(drum, face="S", offset=-1),
     "an unknown relation": lambda lt, drum, line: lt.attach(drum, face="S", relation="x"),
     "a bad face": lambda lt, drum, line: lt.attach(drum, face="Q", offset=10),
-    "an old face and a bad angle": lambda lt, drum, line: lt.attach(drum, at="S", angle="bad"),
 }
 
 
 @pytest.mark.parametrize("case", sorted(_BAD_ATTACH))
-def test_a_refused_attach_changes_no_field_and_warns_nothing(case: str):
+def test_a_refused_attach_changes_no_field(case: str):
     fs, drum, _, line = _hosts()
     lt = fs.add_instrument("LT", 100, near=drum, face="W", offset=60, angle=30)
     fields = ("host", "at", "face", "offset", "angle", "relation")
     before = [getattr(lt, name) for name in fields]
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        with pytest.raises((TypeError, ValueError)):
-            _BAD_ATTACH[case](lt, drum, line)
-    assert caught == []
+    with pytest.raises((TypeError, ValueError)):
+        _BAD_ATTACH[case](lt, drum, line)
     assert [getattr(lt, name) for name in fields] == before
-
-
-@pytest.mark.parametrize("typed, side", [("S", "S"), ("bottom", "S"), ("w", "W")])
-def test_the_warning_names_the_face_that_was_typed(typed: str, side: str):
-    """Check that the ``at=`` deprecation names the face typed and places the balloon there."""
-    fs, drum, _, _ = _hosts()
-    with pytest.warns(DeprecationWarning) as caught:
-        lt = fs.add_instrument("LT", 101, sensing=drum, at=typed)
-    message = str(caught[0].message)
-    assert f"at={typed!r} (a unit face)" in message
-    assert message.endswith(f"use face={side!r}, or face: {side} in a spec")
-    assert [i.message for i in fs.validate() if i.code == "deprecated"] == [message]
-    assert lt.face == side
-
-
-_OLD_FACE = {
-    "add_instrument": lambda fs, lt, drum, fe: fs.add_instrument("LT", 1, sensing=drum, at="S"),
-    "add_balloon": lambda fs, lt, drum, fe: fs.add_balloon(fe, at="S"),
-    "attach": lambda fs, lt, drum, fe: lt.attach(drum, at="S"),
-}
-
-
-@pytest.mark.parametrize("case", sorted(_OLD_FACE))
-def test_a_deprecation_raised_as_an_error_changes_nothing(case: str):
-    """Check that an ``at=`` deprecation raised as an error leaves the sheet unchanged."""
-    fs, drum, fe, _ = _hosts()
-    lt = fs.add_instrument("LT", 100, sensing=drum, face="W")
-    fields = ("host", "at", "face", "offset", "angle", "relation")
-    before = (fs.to_dict(), [getattr(lt, name) for name in fields], fe.tag, fe.balloon)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", DeprecationWarning)
-        with pytest.raises(DeprecationWarning):
-            _OLD_FACE[case](fs, lt, drum, fe)
-    assert (fs.to_dict(), [getattr(lt, name) for name in fields], fe.tag, fe.balloon) == before
-    assert [i for i in fs.validate() if i.code == "deprecated"] == []
 
 
 # --- layout ------------------------------------------------------------------

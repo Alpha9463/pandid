@@ -977,65 +977,6 @@ def test_the_three_fixed_nozzles_are_never_numbered(cls):
     ] == []
 
 
-@pytest.mark.parametrize("cls", [U.Vessel, U.Tank], ids=["Vessel", "Tank"])
-def test_the_default_face_methods_are_deprecated(cls: type[U.Vessel | U.Tank], same_file) -> None:
-    """Each warns at the caller's line, is reported, and still answers the face."""
-    from pandid import Flowsheet
-
-    fs = Flowsheet("faces")
-    unit = fs.add(cls("X-1"))
-    with pytest.warns(DeprecationWarning, match="default_input_face") as caught:
-        faces = (unit.default_input_face(), unit.default_output_face())
-    assert faces == unit.input_faces + unit.output_faces
-    assert {same_file(w.filename) for w in caught} == {same_file(__file__)}
-    found = [issue.message for issue in fs.validate() if issue.code == "deprecated"]
-    assert found == [str(caught[0].message)]
-
-
-@pytest.mark.parametrize("cls", [U.Vessel, U.Tank], ids=["Vessel", "Tank"])
-def test_building_and_writing_a_vessel_raises_no_deprecation(
-    cls: type[U.Vessel | U.Tank],
-) -> None:
-    """Construction and the spec round trip use the faces without the deprecated calls."""
-    from pandid import Flowsheet
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", DeprecationWarning)
-        fs = Flowsheet("quiet")
-        fs.add(cls("X-1", inputs=2))
-        Flowsheet.from_dict(fs.to_dict())
-
-
-class _TopFed(U.Tank):
-    def default_input_face(self) -> str:
-        return "N"
-
-
-class _TopDrawn(U.Vessel):
-    def default_output_face(self) -> str:
-        return "N"
-
-
-def test_a_subclass_input_face_hook_is_honoured_and_reported(same_file) -> None:
-    """Check that an overriding input hook places the inlet and is reported at the build."""
-    from pandid import Flowsheet
-
-    with pytest.warns(DeprecationWarning, match="default_input_face") as caught:
-        tank = _TopFed("T-1")
-    assert tank.input_faces == ("N",)
-    assert {same_file(w.filename) for w in caught} == {same_file(__file__)}
-    fs = Flowsheet("hooks")
-    fs.add(tank)
-    assert [i.code for i in fs.validate() if i.code == "deprecated"] == ["deprecated"]
-
-
-def test_a_subclass_output_face_hook_is_consulted() -> None:
-    """Check that an overriding output hook's face reaches the face check."""
-    with pytest.warns(DeprecationWarning, match="default_output_face"):
-        with pytest.raises(ValueError, match="you asked for 'N'"):
-            _TopDrawn("V-1")
-
-
 def test_fitting_is_one_class_with_device_variants():
     st = U.Fitting("ST-1", variant="strainer")
     assert st.kind == "fitting"

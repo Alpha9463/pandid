@@ -203,6 +203,24 @@ These are removed in 0.4.0.
   `HeatExchanger`, `Reactor` or `Separator`, whose ports or faces come from it.
   Build a new unit with `variant=`.
 
+### Removed
+
+The spellings deprecated in 0.2.0.
+
+- `at=` for a balloon's side on a unit, and `at: N` in a spec. Use `face="N"`
+  and `face: N`. A spec saved by 0.1.x may hold the old key; one saved by 0.2.0
+  does not.
+- `add_control_loop(controller_at=)`. Use `controller_face=`.
+- `default_input_face()` and `default_output_face()` on `Tank` and `Vessel`. Set
+  faces with `inputs=` and `outputs=`; read `input_faces` and `output_faces`.
+- `PLACES` and `LAYOUT_CONFIDENCE` on a unit class. Use `nozzle()` or
+  `pin(orientation=..., mirrored=...)`.
+- `routing.Router`. Pass `fs.route()` any object with a `route(fs)` method.
+- `DefaultRouter(recover_exits=)` and the router's `recover_exits` attribute. Use
+  `DefaultRouter()`; setting the attribute on a subclass now does nothing.
+- `Stream.line_components()`. Read the stream's `size`, `service` and other
+  fields directly.
+
 ### Fixed
 
 - A sheet is folded into bands only where it is too wide once drawn; one that

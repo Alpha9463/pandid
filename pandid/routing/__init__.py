@@ -3,9 +3,8 @@
 import math
 import warnings
 from collections import defaultdict
-from typing import Protocol, TYPE_CHECKING
+from typing import TYPE_CHECKING
 
-from pandid.deprecation import Deprecation
 from pandid.geometry import Route
 from pandid.route_geometry import straight_shaft
 
@@ -17,64 +16,6 @@ if TYPE_CHECKING:
     from pandid.streams import Stream
 
 __all__ = ["DefaultRouter"]
-
-
-#: Deprecation of the Router protocol.
-_ROUTER = Deprecation(
-    what="pandid.routing.Router",
-    instead="any object with a route(fs) method",
-    removed_in="0.3.0",
-)
-
-#: Deprecation of DefaultRouter(recover_exits=).
-_RECOVER_EXITS = Deprecation(
-    what="DefaultRouter(recover_exits=...)",
-    instead="DefaultRouter()",
-    removed_in="0.3.0",
-    note="the router will always recover a blocked stub's exit",
-)
-
-
-class _Router(Protocol):
-    """Define the interface ``Flowsheet.route`` requires of a router."""
-
-    def route(self, fs: "Flowsheet") -> None:
-        """Route every stream and store the route on the stream.
-
-        Parameters
-        ----------
-        fs : Flowsheet
-            Sheet with resolved unit frames.
-        """
-
-
-def __getattr__(name: str) -> object:
-    """Return the deprecated ``Router`` protocol, with a warning.
-
-    Parameters
-    ----------
-    name : str
-        Attribute looked up on the module.
-
-    Returns
-    -------
-    object
-        The ``Router`` protocol.
-
-    Raises
-    ------
-    AttributeError
-        If ``name`` is not ``"Router"``.
-
-    Warns
-    -----
-    DeprecationWarning
-        Always.
-    """
-    if name != "Router":
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    warnings.warn(_ROUTER.message(), DeprecationWarning, stacklevel=2)
-    return _Router
 
 
 def _clamp_projection(
@@ -329,29 +270,10 @@ def _refuse_non_finite_geometry(fs: "Flowsheet") -> None:
 
 
 class DefaultRouter:
-    """Route automatic streams on a visibility graph.
+    """Route automatic streams on a visibility graph."""
 
-    Parameters
-    ----------
-    recover_exits : bool, optional
-        Use the furthest reachable node on each stub, else an L route;
-        ``True`` when omitted.
-
-    Attributes
-    ----------
-    recover_exits : bool
-        Escape-node recovery option.
-
-    Warns
-    -----
-    DeprecationWarning
-        If ``recover_exits`` is passed.
-    """
-
-    def __init__(self, *, recover_exits: bool | None = None) -> None:  # numpydoc ignore=GL08
-        if recover_exits is not None:
-            warnings.warn(_RECOVER_EXITS.message(), DeprecationWarning, stacklevel=2)
-        self.recover_exits = True if recover_exits is None else recover_exits
+    # Refuse attributes assigned to a router.
+    __slots__ = ()
 
     def route(self, fs: "Flowsheet") -> None:
         """Route and separate the sheet's automatic streams.
@@ -516,14 +438,12 @@ class DefaultRouter:
                 start, start_dir, start_proj, goal, goal_dir, goal_proj, graph.obstacles
             )
 
-            clear_stubs = True
-            if self.recover_exits:
-                clear_start = graph.reachable_projection(start, start_proj, start_dir, src_u)
-                clear_goal = graph.reachable_projection(goal, goal_proj, goal_dir, dst_u)
-                if clear_start is not None and clear_goal is not None:
-                    start_proj, goal_proj = clear_start, clear_goal
-                else:
-                    clear_stubs = False
+            clear_start = graph.reachable_projection(start, start_proj, start_dir, src_u)
+            clear_goal = graph.reachable_projection(goal, goal_proj, goal_dir, dst_u)
+            clear_stubs = False
+            if clear_start is not None and clear_goal is not None:
+                start_proj, goal_proj = clear_start, clear_goal
+                clear_stubs = True
 
             is_recycle = getattr(stream, "is_recycle", False)
             crossing_index = crossable(stream, lines)

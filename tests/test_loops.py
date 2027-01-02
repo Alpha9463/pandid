@@ -1,7 +1,5 @@
 """Control loops: identity, tagging, and the two rules a declared loop enforces."""
 
-import warnings
-
 import pytest
 
 from pandid import (
@@ -910,17 +908,6 @@ _REJECTIONS = [
     pytest.param(
         _nothing,
         lambda fs, drum, lv: fs.add_control_loop(
-            "L", 101, measuring=drum, acting_on=lv, controller_at="N", controller_face="N"
-        ),
-        lambda fs, drum, lv: fs.add_control_loop(
-            "L", 101, measuring=drum, acting_on=lv, controller_face="N"
-        ),
-        "give controller_face= alone",
-        id="the controller's face given twice",
-    ),
-    pytest.param(
-        _nothing,
-        lambda fs, drum, lv: fs.add_control_loop(
             "L", 101, measuring=drum, acting_on=lv, output_kind="nonsense"
         ),
         lambda fs, drum, lv: fs.add_control_loop(
@@ -967,41 +954,6 @@ def test_a_refused_control_loop_leaves_the_sheet_as_it_found_it(prepare, refused
     assert [declared.name for declared in fs.loops] == ["L-101"]
 
 
-@pytest.mark.parametrize(
-    "refused, match",
-    [
-        pytest.param(
-            lambda fs, drum, lv: fs.add_control_loop(
-                "L", 101, measuring=drum, acting_on=lv, at="N", face="N"
-            ),
-            "alone",
-            id="face twice",
-        ),
-        pytest.param(
-            lambda fs, drum, lv: fs.add_control_loop(
-                "L", 101, measuring=drum, acting_on=lv, controller_at="N", controller_face="N"
-            ),
-            "alone",
-            id="controller_face twice",
-        ),
-        pytest.param(
-            lambda fs, drum, lv: fs.add_control_loop(
-                "L", 101, measuring=drum, acting_on=lv, at="S", controller_face="Q"
-            ),
-            "face= is a side of LT-101",
-            id="an old face and a bad controller face",
-        ),
-    ],
-)
-def test_a_refused_face_warns_nothing(refused, match: str):
-    fs, drum, lv = _feedback_sheet()
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        with pytest.raises(ValueError, match=match):
-            refused(fs, drum, lv)
-    assert caught == []
-
-
 def _take_the_transmitters_tag(fs: Flowsheet, drum: U.Vessel, lv: U.Valve) -> None:
     fs.add_instrument("LT", 101)
 
@@ -1016,21 +968,21 @@ _TWO_FAULTS = [
     pytest.param(
         _take_the_transmitters_tag,
         lambda fs, drum, lv: fs.add_control_loop(
-            "L", 101, measuring=drum, acting_on=lv, at="S", controller_face="Q"
+            "L", 101, measuring=drum, acting_on=lv, face="S", controller_face="Q"
         ),
         "face= is a side of LT-101",
         id="a controller face before the transmitter's tag",
     ),
     pytest.param(
         _take_both_tags,
-        lambda fs, drum, lv: fs.add_control_loop("L", 101, measuring=drum, acting_on=lv, at="S"),
+        lambda fs, drum, lv: fs.add_control_loop("L", 101, measuring=drum, acting_on=lv, face="S"),
         "'LT-101' already exists",
         id="the transmitter's tag before the controller's",
     ),
     pytest.param(
         _take_the_controllers_tag,
         lambda fs, drum, lv: fs.add_control_loop(
-            "L", 101, measuring=drum, acting_on=lv.inlet, at="S"
+            "L", 101, measuring=drum, acting_on=lv.inlet, face="S"
         ),
         "'LIC-101' already exists",
         id="the controller's tag before a process acting_on",
@@ -1038,7 +990,7 @@ _TWO_FAULTS = [
     pytest.param(
         _nothing,
         lambda fs, drum, lv: fs.add_control_loop(
-            "L", 101, measuring=drum, acting_on=lv.inlet, at="S", measurement_kind="material"
+            "L", 101, measuring=drum, acting_on=lv.inlet, face="S", measurement_kind="material"
         ),
         "is a process connection",
         id="a process acting_on before the measurement kind",
@@ -1050,93 +1002,25 @@ _TWO_FAULTS = [
             101,
             measuring=drum,
             acting_on=lv,
-            at="S",
+            face="S",
             measurement_kind="material",
             output_kind="nonsense",
         ),
         "signal line",
         id="the measurement kind before the output kind",
     ),
-    pytest.param(
-        _stroke_the_valve_already,
-        lambda fs, drum, lv: fs.add_control_loop(
-            "L", 101, measuring=drum, acting_on=lv, controller_at="S"
-        ),
-        "already connected",
-        id="a stroked final element before the old controller face",
-    ),
 ]
 
 
 @pytest.mark.parametrize("prepare, refused, match", _TWO_FAULTS)
-def test_a_loop_with_two_faults_reports_the_first_and_warns_nothing(prepare, refused, match):
-    """Check the order of a loop's refusals, and that none warns or changes the sheet."""
+def test_a_loop_with_two_faults_reports_the_first(prepare, refused, match):
+    """Check the order of a loop's refusals, and that none changes the sheet."""
     fs, drum, lv = _feedback_sheet()
     prepare(fs, drum, lv)
     before = _snapshot(fs)
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        with pytest.raises(ValueError, match=match):
-            refused(fs, drum, lv)
-    assert caught == []
+    with pytest.raises(ValueError, match=match):
+        refused(fs, drum, lv)
     assert _snapshot(fs) == before
-    assert [i for i in fs.validate() if i.code == "deprecated"] == []
-
-
-@pytest.mark.parametrize(
-    "old, member",
-    [
-        pytest.param(
-            lambda fs, drum, lv: fs.add_control_loop(
-                "L", 101, measuring=drum, acting_on=lv, at="S"
-            ),
-            "transmitter",
-            id="at",
-        ),
-        pytest.param(
-            lambda fs, drum, lv: fs.add_control_loop(
-                "L", 101, measuring=drum, acting_on=lv, controller_at="S"
-            ),
-            "controller",
-            id="controller_at",
-        ),
-    ],
-)
-def test_a_face_given_the_old_way_warns_at_the_authors_line(old, member: str, same_file):
-    fs, drum, lv = _feedback_sheet()
-    with pytest.warns(DeprecationWarning, match="face='S'") as caught:
-        loop = old(fs, drum, lv)
-    assert [same_file(w.filename) for w in caught] == [same_file(__file__)]
-    assert getattr(loop, member).face == "S"
-    found = [i.message for i in fs.validate() if i.code == "deprecated"]
-    assert found == [str(caught[0].message)]
-
-
-@pytest.mark.parametrize(
-    "old",
-    [
-        pytest.param(
-            lambda fs, drum, lv: fs.add_control_loop(
-                "L", 101, measuring=drum, acting_on=lv, at="S"
-            ),
-            id="at",
-        ),
-        pytest.param(
-            lambda fs, drum, lv: fs.add_control_loop(
-                "L", 101, measuring=drum, acting_on=lv, controller_at="S"
-            ),
-            id="controller_at",
-        ),
-    ],
-)
-def test_a_loop_deprecation_raised_as_an_error_changes_nothing(old):
-    fs, drum, lv = _feedback_sheet()
-    before = (_snapshot(fs), fs.to_dict())
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", DeprecationWarning)
-        with pytest.raises(DeprecationWarning):
-            old(fs, drum, lv)
-    assert (_snapshot(fs), fs.to_dict()) == before
 
 
 def test_a_loop_refused_at_its_second_line_leaves_the_sheet_whole():
@@ -1145,13 +1029,9 @@ def test_a_loop_refused_at_its_second_line_leaves_the_sheet_whole():
     drum = fs.add(U.Vessel("V-101"))
     lv = fs.add(U.Valve("LV-101", actuator="diaphragm"))
     before = _snapshot(fs)
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        with pytest.raises(KeyError):
-            fs.add_control_loop("L", measuring=drum, acting_on=lv, at="S")
-    assert caught == []
+    with pytest.raises(KeyError):
+        fs.add_control_loop("L", measuring=drum, acting_on=lv, face="S")
     assert _snapshot(fs) == before
-    assert [i for i in fs.validate() if i.code == "deprecated"] == []
 
 
 def test_a_loop_declared_on_another_sheet_is_refused():
