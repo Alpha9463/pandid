@@ -21,7 +21,7 @@ Model: a Flowsheet holds units (equipment, valves, instruments, and the
 Feed and Product flags where lines enter and leave the sheet); import
 every class from pandid. A unit has named ports; fs.connect(source, dest)
 joins an outlet port to an inlet port with a Stream. The sheet places
-units and routes streams when drawn; give coordinates only where needed.
+units and routes streams when drawn.
 help(pandid.Flowsheet) documents every call, help() on a class its options.
 
 Example, a pumped product cooler with a flow control loop::
@@ -74,6 +74,24 @@ Ports:
 A count (n_feeds=, n_inlets=, n_outlets=, inputs=, outputs=) numbers the
 ports: feed_1, feed_2, in_1, out_1. list(unit.ports) lists a unit's ports;
 a wrong name raises AttributeError listing them.
+
+Layout:
+- Units stand in columns, left to right along the flow. Every edit lays the
+  whole sheet out again. Correct it in the order below.
+- Sheet starts at the wrong unit: set draw_as_recycle=True on the one line
+  of the loop that re-enters the process.
+- Wrong order: unit.pin(col=..., row=...), from 0 at the top left. Pin every
+  unit whose order matters; unit.frame.col and .row are as drawn.
+- Wrong place: x= alone slides the whole sheet and y= may shift other units,
+  so render, hold every unit where it is drawn, then move one::
+
+    for unit in fs.units:
+        if getattr(unit, "on", None) is None:  # not an end fitting
+            unit.pin(port=None, x=unit.frame.x, y=unit.frame.y)
+    pump.pin(port=None, y=pump.frame.y + 40)
+
+- Wrong line: line.via([(x, y), ...]) last, on a held sheet; its points are
+  fixed pixels that do not follow a unit.
 
 Traps:
 - Pin a nozzle, not the corner: unit.pin(port="suction", x=..., y=...)
