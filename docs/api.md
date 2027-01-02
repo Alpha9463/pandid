@@ -203,6 +203,99 @@ set each port's side. `block.ports_on("N")` lists a face's ports,
 `block.order_on("N", ports)` sets their order, and `block.face("in_1")`
 returns the declared face. An unpinned block sizes itself for its ports and name.
 
+## How layout works
+
+### Where units go
+
+- **Columns.** Units stand in columns, left to right, each after the units that
+  feed it. Parallel units, such as duty and spare pumps, share a column; so do
+  two units piped from a bottom nozzle to a top one, stacked. A `Feed` stands
+  just before the unit it feeds.
+- **Up and down.** Each column is ordered to cross few lines, so units follow the
+  nozzles they join: the pump on a splitter's `out_1` is above the one on `out_2`.
+- **Loops.** One line of a loop runs back to the left. If the sheet starts at the
+  wrong unit, set `draw_as_recycle=True` on the one line that re-enters the
+  process, such as recycle compressor to feed mixer. Where a make-up joins the
+  recycle, that is the line out of the make-up mixer.
+- **Wide sheets.** A sheet too wide for one band folds into bands, one below the
+  other.
+- **Valves, fittings and balloons** are set on the placed equipment and its
+  lines, which leave room for them, so adding or pinning one can move equipment.
+
+### What an edit moves
+
+Every edit lays the whole sheet out again. Only pins keep a unit in place.
+
+| Edit | What moves |
+|---|---|
+| Add a unit, line, valve or balloon | Any unit may. |
+| `unit.pin(y=...)` | Nothing else where the unit is already drawn there; otherwise other units may shift to suit. |
+| `unit.pin(x=...)` | On a sheet in one band, every unit slides by the same amount. Once another unit is pinned by `x=` too, the spacing changes and other units may shift. |
+| `unit.pin(col=..., row=...)` | The unit, and others to suit. |
+| `line.via([...])` | Any unit may. The points are fixed pixels and do not follow. |
+| Any of these on a [held](#hold-a-drawing-and-change-one-thing) sheet | No equipment but the unit you pin by `x=` or `y=`. Lines, valves and balloons are placed again and may shift. `col=` and `row=` do nothing, and nothing reports it. |
+
+Use `col=` and `row=` to say which unit comes before or above which, and `x=` and
+`y=` for an exact place in pixels. `col=` counts from 0 at the left and `row=`
+from 0 at the top; `unit.frame.col` and `unit.frame.row` give them as drawn. A
+column left empty takes no space. `row=` orders only the units pinned by it, so
+pin every unit whose order matters. Give `col=` too: with no `col=`, `row=` orders
+units down the whole sheet, whatever their columns.
+
+### Hold a drawing and change one thing
+
+```python
+from pandid import Feed, Flowsheet, Mixer, Product, Pump, Splitter, Valve
+
+fs = Flowsheet("Duty and spare")
+feed, product = fs.add(Feed("Feed")), fs.add(Product("Product"))
+split, join = fs.add(Splitter("SP-101")), fs.add(Mixer("MX-101"))
+duty, spare = fs.add(Pump("P-101A")), fs.add(Pump("P-101B"))
+fs.connect(feed.outlet, split.inlet)
+fs.connect(split.out_1, duty.suction)
+fs.connect(split.out_2, spare.suction)
+fs.connect(duty.discharge, join.in_1)
+spare_out = fs.connect(spare.discharge, join.in_2)
+fs.connect(join.outlet, product.inlet)
+fs.add(Valve("HV-101"), on=spare_out)
+fs.add_instrument("PI", 101, sensing=duty, face="N")
+
+fs.render("pumps.svg", diagram="p&id")         # the drawing to hold
+for unit in fs.units:
+    if unit.frame.col is not None:             # equipment, not valves or balloons
+        unit.pin(port=None, x=unit.frame.x, y=unit.frame.y)
+
+spare.pin(port=None, y=spare.frame.y + 40)     # the one change
+fs.render("pumps.svg", diagram="p&id")
+```
+
+The pump's valves, balloons, motor and end fittings go with it. Write further
+changes below the loop; one above it changes the drawing being held. Hold before
+adding a unit, too: the new one goes where there is room. Add a valve station
+before, since held equipment makes no room for it. A small `y=` move puts a step
+in a line that was level.
+
+### The order to work in
+
+1. Connect everything, valves and balloons included.
+2. Render, call `fs.validate()` and look at the drawing.
+3. Mark recycles.
+4. Order units with `col=` and `row=`.
+5. Hold the drawing, then place units with `x=` and `y=`, and move balloons with
+   `attach()`. It sets the balloon afresh: pass any `at=`, `offset=` or `angle=`
+   you want to keep, and `relation="near"` or `relation="acting_on"` if it was
+   added that way.
+6. Draw lines with `via()`.
+
+| Problem | First call to try |
+|---|---|
+| A unit in the wrong place | `unit.pin(col=..., row=...)` |
+| A line through a unit it does not join | On a held sheet, `unit.pin(x=..., y=...)`, clear of the line |
+| A small step in a line | `unit.pin(port="inlet", y=...)`, level with the nozzle at the other end |
+| Two lines too close, or a detour | `line.via([...])`; if the line has a valve or fitting, `pin()` a unit it joins |
+| A balloon's tap line along the wrong line | `balloon.attach(unit, face=..., offset=...)` or `balloon.attach(line, at=..., offset=...)`, with its `relation=` as in step 5; if it is pinned, `pin(x=..., y=...)` |
+| A unit off the top or left of the sheet | `unit.pin(port=None, x=..., y=...)`, 0 or more |
+
 ## Placement
 
 Unpinned units follow the flow and the faces their nozzles are drawn on. Pin
@@ -210,7 +303,7 @@ only the coordinates or nozzles that need manual control.
 
 | Call | Effect |
 |---|---|
-| `unit.pin(x=..., y=...)` | Fix either or both coordinates. `col=` puts the unit in a flow column, counted west to east; `row=` orders the units pinned by it, 0 the top: with `col=`, down that column only; with no `col=`, down the whole sheet, so `pin(row=0)` is drawn above `pin(row=1)` in another column. Pin every unit whose order matters; `validate()` reports a row the drawing does not keep as `pin-not-honored`. |
+| `unit.pin(x=..., y=...)` | Fix either or both coordinates, or the `col=` and `row=` it is drawn in; see [What an edit moves](#what-an-edit-moves). `validate()` reports a pin the drawing does not keep as `pin-not-honored`. |
 | `unit.pin(port="feed", x=..., y=...)` | Place a specified port at a coordinate. |
 | `unit.pin(orientation=..., mirrored=...)` | Turn or mirror the symbol. |
 | `unit.nozzle("feed", "W")` | Require a port on a compass face. |
@@ -393,13 +486,11 @@ A returned `Stream` exposes `source`, `dest`, `kind`, `name`, `route`,
 `properties`, `color`, `dasharray`, `ends`, `tracing`, `insulated`, `jacketed`
 and `markers`. `properties` supplies text or
 numbers for the stream table; no balances are calculated. `draw_as_recycle`
-cuts a loop at that line, whatever order the sheet is written in: units are laid
-out left to right from its destination round to its source. Declare the line
-that re-enters the process: where a make-up joins the recycle, the line out of
-the make-up mixer, not the line into it. If several lines of one loop are
-declared, the one that enters the longest stretch of equipment joined by
-undeclared lines, valves and fittings not counted, is cut, unless another closes
-a loop of its own. It has no effect on a line in no loop.
+cuts a loop at that line, whatever order the sheet is written in; see
+[Where units go](#where-units-go). If several lines of one loop are declared,
+the one that enters the longest stretch of equipment joined by undeclared lines,
+valves and fittings not counted, is cut, unless another closes a loop of its
+own. It has no effect on a line in no loop.
 `via()` overrides its automatic route.
 
 ### Line numbers

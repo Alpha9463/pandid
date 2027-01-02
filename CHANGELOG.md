@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `docs/api.md` and `help(pandid)` say how layout works: where units go, what an
+  edit moves, and how to hold a drawing and change one thing.
 - `BlindFlange`, `Cap`, `Plug`, `HoseConnection` and `SamplePoint` close a
   free nozzle or line end: `fs.add(BlindFlange(), on=vessel.in_2)` draws the
   fitting on that nozzle, in SVG and draw.io, and keeps it in the spec. A name
