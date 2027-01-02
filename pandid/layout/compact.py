@@ -190,10 +190,12 @@ def covering(fs: Flowsheet) -> dict[tuple, set[int]]:
 def _held(fs: Flowsheet, k: int) -> tuple[list[Span], list[Span]]:
     """Return the spans drawn things hold on one axis, and those pinned.
 
+    A line with no route holds only its ends.
+
     Parameters
     ----------
     fs : Flowsheet
-        Routed sheet.
+        Sheet to read.
     k : int
         Axis: 0 for x, 1 for y.
 
@@ -260,7 +262,8 @@ def _held(fs: Flowsheet, k: int) -> tuple[list[Span], list[Span]]:
             continue
         ends = points if s.route is not None and s.route.manual else [points[0], points[-1]]
         held += [(p[k], p[k]) for p in ends]
-        held += [extent([a, b]) for a, b in zip(points, points[1:]) if a[1 - k] != b[1 - k]]
+        if s.route is not None:
+            held += [extent([a, b]) for a, b in zip(points, points[1:]) if a[1 - k] != b[1 - k]]
     # An attached balloon holds all from its tap to its centre.
     for u in fs.units:
         tap = getattr(u, "tap", None)
