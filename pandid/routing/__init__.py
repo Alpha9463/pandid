@@ -272,6 +272,9 @@ def _refuse_non_finite_geometry(fs: "Flowsheet") -> None:
 class DefaultRouter:
     """Route automatic streams on a visibility graph."""
 
+    # Refuse attributes assigned to a router.
+    __slots__ = ()
+
     def route(self, fs: "Flowsheet") -> None:
         """Route and separate the sheet's automatic streams.
 

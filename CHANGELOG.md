@@ -216,7 +216,8 @@ The spellings deprecated in 0.2.0.
 - `PLACES` and `LAYOUT_CONFIDENCE` on a unit class. Use `nozzle()` or
   `pin(orientation=..., mirrored=...)`.
 - `routing.Router`. Pass `fs.route()` any object with a `route(fs)` method.
-- `DefaultRouter(recover_exits=)`. Use `DefaultRouter()`.
+- `DefaultRouter(recover_exits=)` and the router's `recover_exits` attribute. Use
+  `DefaultRouter()`; setting the attribute on a subclass now does nothing.
 - `Stream.line_components()`. Read the stream's `size`, `service` and other
   fields directly.
 

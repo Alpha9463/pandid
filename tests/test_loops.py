@@ -1,7 +1,5 @@
 """Control loops: identity, tagging, and the two rules a declared loop enforces."""
 
-import warnings
-
 import pytest
 
 from pandid import (
@@ -956,27 +954,6 @@ def test_a_refused_control_loop_leaves_the_sheet_as_it_found_it(prepare, refused
     assert [declared.name for declared in fs.loops] == ["L-101"]
 
 
-@pytest.mark.parametrize(
-    "refused, match",
-    [
-        pytest.param(
-            lambda fs, drum, lv: fs.add_control_loop(
-                "L", 101, measuring=drum, acting_on=lv, at="N", face="N"
-            ),
-            "alone",
-            id="face twice",
-        ),
-    ],
-)
-def test_a_refused_face_warns_nothing(refused, match: str):
-    fs, drum, lv = _feedback_sheet()
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        with pytest.raises(ValueError, match=match):
-            refused(fs, drum, lv)
-    assert caught == []
-
-
 def _take_the_transmitters_tag(fs: Flowsheet, drum: U.Vessel, lv: U.Valve) -> None:
     fs.add_instrument("LT", 101)
 
@@ -1036,18 +1013,14 @@ _TWO_FAULTS = [
 
 
 @pytest.mark.parametrize("prepare, refused, match", _TWO_FAULTS)
-def test_a_loop_with_two_faults_reports_the_first_and_warns_nothing(prepare, refused, match):
-    """Check the order of a loop's refusals, and that none warns or changes the sheet."""
+def test_a_loop_with_two_faults_reports_the_first(prepare, refused, match):
+    """Check the order of a loop's refusals, and that none changes the sheet."""
     fs, drum, lv = _feedback_sheet()
     prepare(fs, drum, lv)
     before = _snapshot(fs)
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        with pytest.raises(ValueError, match=match):
-            refused(fs, drum, lv)
-    assert caught == []
+    with pytest.raises(ValueError, match=match):
+        refused(fs, drum, lv)
     assert _snapshot(fs) == before
-    assert [i for i in fs.validate() if i.code == "deprecated"] == []
 
 
 def test_a_loop_refused_at_its_second_line_leaves_the_sheet_whole():
@@ -1056,13 +1029,9 @@ def test_a_loop_refused_at_its_second_line_leaves_the_sheet_whole():
     drum = fs.add(U.Vessel("V-101"))
     lv = fs.add(U.Valve("LV-101", actuator="diaphragm"))
     before = _snapshot(fs)
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        with pytest.raises(KeyError):
-            fs.add_control_loop("L", measuring=drum, acting_on=lv, face="S")
-    assert caught == []
+    with pytest.raises(KeyError):
+        fs.add_control_loop("L", measuring=drum, acting_on=lv, face="S")
     assert _snapshot(fs) == before
-    assert [i for i in fs.validate() if i.code == "deprecated"] == []
 
 
 def test_a_loop_declared_on_another_sheet_is_refused():

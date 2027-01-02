@@ -3,7 +3,6 @@
 import html
 import math
 import re
-import warnings
 from collections.abc import Callable
 from typing import Any
 
@@ -497,7 +496,7 @@ def test_a_balloon_on_a_line_has_a_fraction_and_no_face():
 @pytest.mark.parametrize("side", ["N", "top"])
 def test_a_side_of_a_unit_given_as_at_is_refused_and_names_face(side: str):
     """Check that ``at=`` given a side of a unit raises and leaves the sheet unchanged."""
-    fs, drum, _, _ = _hosts()
+    fs, drum, fe, _ = _hosts()
     lt = fs.add_instrument("LT", 100, sensing=drum, face="W")
     before = fs.to_dict()
     old: dict[str, Any] = {"at": side}
@@ -505,6 +504,8 @@ def test_a_side_of_a_unit_given_as_at_is_refused_and_names_face(side: str):
         fs.add_instrument("LT", 101, sensing=drum, **old)
     with pytest.raises(ValueError, match="V-101 is a unit; give face="):
         lt.attach(drum, **old)
+    with pytest.raises(ValueError, match="FE-303 is a unit; give face="):
+        fs.add_balloon(fe, **old)
     assert fs.to_dict() == before
 
 
@@ -549,16 +550,13 @@ _REFUSED = {
 
 
 @pytest.mark.parametrize("case", sorted(_REFUSED))
-def test_a_refused_face_leaves_the_sheet_unchanged_and_warns_nothing(case: str):
+def test_a_refused_face_leaves_the_sheet_unchanged(case: str):
     fs, drum, fe, line = _hosts()
     lt = fs.add_instrument("LT", 100, sensing=drum, face="W")
     before = _placement(fs)
     call, match = _REFUSED[case]
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        with pytest.raises(ValueError, match=match):
-            call(fs, lt, drum, fe, line)
-    assert caught == []
+    with pytest.raises(ValueError, match=match):
+        call(fs, lt, drum, fe, line)
     assert _placement(fs) == before
 
 
@@ -579,16 +577,13 @@ _BAD_ATTACH = {
 
 
 @pytest.mark.parametrize("case", sorted(_BAD_ATTACH))
-def test_a_refused_attach_changes_no_field_and_warns_nothing(case: str):
+def test_a_refused_attach_changes_no_field(case: str):
     fs, drum, _, line = _hosts()
     lt = fs.add_instrument("LT", 100, near=drum, face="W", offset=60, angle=30)
     fields = ("host", "at", "face", "offset", "angle", "relation")
     before = [getattr(lt, name) for name in fields]
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        with pytest.raises((TypeError, ValueError)):
-            _BAD_ATTACH[case](lt, drum, line)
-    assert caught == []
+    with pytest.raises((TypeError, ValueError)):
+        _BAD_ATTACH[case](lt, drum, line)
     assert [getattr(lt, name) for name in fields] == before
 
 

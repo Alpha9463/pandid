@@ -60,6 +60,12 @@ def test_a_blocked_nozzle_escapes_by_a_reachable_lane_or_reports_its_fallback(ca
     assert any(issue.code == "route-crosses-unit" for issue in fs.validate()) is through
 
 
+def test_a_default_router_takes_no_attribute() -> None:
+    """Check that assigning an option to a ``DefaultRouter`` raises."""
+    with pytest.raises(AttributeError, match="recover_exits"):
+        setattr(DefaultRouter(), "recover_exits", False)
+
+
 def test_rect_intersection():
     """Count segment contact with the rectangle's edge."""
     r = Rect(10, 20, 10, 20)

@@ -1661,10 +1661,15 @@ class Flowsheet:
             If a ``kwargs`` size is not a number.
         ValueError
             If the element is off this sheet, has a balloon or no tag,
-            or ``face`` or ``offset`` is invalid.
+            ``face`` or ``offset`` is invalid, or ``at`` is given.
         """
         from pandid.units import Instrument
 
+        if "at" in kwargs:
+            raise ValueError(
+                f"{element.name}: at= is a fraction along a line, and {element.name} is a "
+                f"unit; give face= 'N', 'S', 'E' or 'W'"
+            )
         if element.flowsheet is not self:
             raise ValueError(
                 f"add_balloon() draws the tag of something already on this sheet, and "
