@@ -8,7 +8,7 @@ import copy
 import json
 from contextlib import contextmanager
 from dataclasses import replace
-from math import isfinite
+from math import isfinite, sqrt
 from numbers import Integral
 from pathlib import Path
 from string import Formatter
@@ -2965,7 +2965,8 @@ class Flowsheet:
 
         Where layout folded the sheet into bands and the sheet, laid out in
         one band and its empty bands closed, may be no wider than a band
-        may be, it is drawn again so. That drawing is kept if it is no
+        may be and need a sheet of ISO proportions no more than a tenth
+        larger, it is drawn again so. That drawing is kept if it is no
         wider, no error is added, nothing more is drawn over a placed
         annotation and its flaws, bends and crossings total no more; the
         sheet then stays in one band until it is edited.
@@ -3244,9 +3245,11 @@ class Flowsheet:
 
     def _unfold_if_it_fits(self, clean: tuple, router=None) -> None:
         """Draw a folded sheet again in one band, and keep that if its units
-        span no more than :data:`~pandid.layout.layered.BAND_WIDTH`, no
-        error is added, nothing more is drawn over a placed annotation and
-        its flaws, bends and crossings total no more.
+        span no more than :data:`~pandid.layout.layered.BAND_WIDTH` and no
+        more than 1.1 times the width of the smallest sheet of ISO
+        proportions the folded units fit, no error is added, nothing more is
+        drawn over a placed annotation and its flaws, bends and crossings
+        total no more.
 
         The sheet is laid out first, and routed only where closing its
         empty bands would leave it within a column gap of that width.
@@ -3263,16 +3266,17 @@ class Flowsheet:
         from pandid.portgeom import unit_box
         from pandid.routing.lanes import _score
 
-        def width() -> float:
-            """Return the width the units span.
+        def size() -> tuple[float, float]:
+            """Return the width and height the units span.
 
             Returns
             -------
-            float
-                Distance from the leftmost box edge to the rightmost.
+            tuple[float, float]
+                Width and height.
             """
-            boxes = [unit_box(u, u.frame) for u in self.units if u.frame is not None]
-            return max(box[2] for box in boxes) - min(box[0] for box in boxes)
+            x0, y0, x1, y1 = zip(*(unit_box(u, u.frame) for u in self.units
+                                   if u.frame is not None))
+            return max(x1) - min(x0), max(y1) - min(y0)
 
         def judged() -> tuple[int, int, set]:
             """Return what the two drawings are compared by.
@@ -3288,6 +3292,8 @@ class Flowsheet:
                     sum(flaws.values()) + len(off), covered(self))
 
         drawn, main, before = self._drawing(), self._main, judged()
+        width, height = size()
+        widest = min(BAND_WIDTH, 1.1 * max(width, sqrt(2.0) * height))
         self._main = None
         self._put_drawing(clean)
         self._unfolded = True
@@ -3297,12 +3303,12 @@ class Flowsheet:
             for s in self.streams:
                 if s.route is not None and not s.route.manual:
                     s.route = None
-            if width() - sum(cut[2] for cut in empty_bands(self)[0]) <= BAND_WIDTH + COL_GAP:
+            if size()[0] - sum(cut[2] for cut in empty_bands(self)[0]) <= widest + COL_GAP:
                 self._put_drawing(clean)
                 self._layout_stale = True
                 self._route_full(router)
                 after = judged()
-                kept = (width() <= BAND_WIDTH and after[0] <= before[0]
+                kept = (size()[0] <= widest and after[0] <= before[0]
                         and after[1] <= before[1] and after[2] <= before[2])
         except Exception:
             kept = False

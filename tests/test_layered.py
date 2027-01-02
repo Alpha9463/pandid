@@ -10,13 +10,14 @@ import pytest
 
 from _layout_cases import build as build_biodiesel, build_unpinned
 from _render_cases import _script
-from pandid import Block, Feed, Flowsheet, GravitySeparator, Product, Reactor
+from pandid import Annotation, Block, Feed, Flowsheet, GravitySeparator, Product, Reactor
 from pandid import devices as D, units as U
 from _quality import measure_final
 from pandid.layout.control import _flaws
 from pandid.portgeom import port_point, resolve_port
 from pandid.geometry import Frame, Route
 from pandid.streams import Stream
+from pandid.validate import Issue
 from pandid.routing.metrics import real_bends
 
 
@@ -687,58 +688,94 @@ def test_a_y_pin_where_a_unit_is_drawn_keeps_a_folded_sheet_folded() -> None:
     assert {n for n in _moved(before, after) if before[n].y > before["V-3"].y + 200.0} == set()
 
 
-def _gauged_train(stages: int, fs: Flowsheet | None = None) -> Flowsheet:
-    """Build or lengthen a train of gauged pumps and exchangers, laid out wider than drawn."""
-    if fs is None:
-        fs = Flowsheet("Gauged train")
-        source = fs.add(Feed("Feed")).outlet
-    else:
-        source = next(u for u in reversed(fs.units) if isinstance(u, U.HeatExchanger)).tube_out
-    for i in range(len(fs.streams) // 2, stages):
-        pump, exchanger = fs.add(U.Pump(f"P-{i}")), fs.add(U.HeatExchanger(f"E-{i}"))
-        fs.connect(source, pump.suction)
-        line = fs.connect(pump.discharge, exchanger.tube_in)
+def _gauged_train(units: int, recycle: bool = False, product: bool = True) -> Flowsheet:
+    """Build a train of pumps and exchangers in turn, a gauge before each."""
+    fs = Flowsheet("Gauged train")
+    source = fs.add(Feed("Feed")).outlet
+    header, tee = U.Mixer("MX"), U.Tee()
+    if recycle:
+        fs.connect(source, fs.add(header).inlets[0])
+        source = header.outlet
+    for i in range(units):
+        if i % 2:
+            exchanger = fs.add(D.ShellAndTubeExchanger(f"E-{i}"))
+            line, source = fs.connect(source, exchanger.tube_in), exchanger.tube_out
+        else:
+            pump = fs.add(U.Pump(f"P-{i}"))
+            line, source = fs.connect(source, pump.suction), pump.discharge
         fs.add_instrument("PI", i, sensing=line)
-        source = exchanger.tube_out
+    if recycle:
+        fs.connect(source, fs.add(tee).inlet)
+        source, pump = tee.outlet, fs.add(U.Pump("P-R"))
+        fs.connect(tee.branch, pump.suction)
+        fs.connect(pump.discharge, header.inlets[1], draw_as_recycle=True)
+    if product:
+        fs.connect(source, fs.add(Product("Product")).inlet)
     return fs
 
 
 def _folded(frames: dict[str, Frame]) -> bool:
-    """Return whether an exchanger is drawn west of the one before it."""
-    xs = [frame.x for name, frame in frames.items() if name.startswith("E-")]
-    return xs != sorted(xs)
+    """Return whether an exchanger or the product is drawn west of the first pump."""
+    return any(frame.x < frames["P-0"].x for name, frame in frames.items()
+               if name.startswith(("E-", "Product")))
 
 
 def test_a_sheet_is_folded_only_where_it_is_too_wide_once_drawn() -> None:
-    assert not _folded(_drawn(lambda: _gauged_train(5), {}))
-    assert _folded(_drawn(lambda: _gauged_train(6), {}))
+    assert not _folded(_drawn(lambda: _gauged_train(7), {}))
+    assert _folded(_drawn(lambda: _gauged_train(7, recycle=True), {}))
+
+
+def test_a_sheet_that_would_print_smaller_in_one_band_is_folded() -> None:
+    assert _folded(_drawn(lambda: _gauged_train(8, product=False), {}))
+
+
+def test_a_sheet_with_more_flaws_in_one_band_is_folded() -> None:
+    fs = _gauged_train(7)
+    fs.streams[-1].via([(1900.0, 300.0)])
+    assert _folded(_drawn(lambda: fs, {}))
+
+
+def test_a_sheet_whose_one_band_would_cover_a_note_is_folded() -> None:
+    fs = _gauged_train(7)
+    fs.add_annotation(Annotation("NOTE 1", ["Insulate all lines"], position=(3000.0, 180.0)))
+    assert _folded(_drawn(lambda: fs, {}))
+
+
+def test_a_sheet_refused_in_one_band_is_folded(monkeypatch: pytest.MonkeyPatch) -> None:
+    refusal = Issue("error", "unit-overlap", "P-0 overlaps E-1")
+    monkeypatch.setattr(Flowsheet, "_findings",
+                        lambda self, *args, **kwargs: [refusal] if self._unfolded else [])
+    assert _folded(_drawn(lambda: _gauged_train(7), {}))
 
 
 def test_a_sheet_that_fits_in_one_band_draws_the_same_again() -> None:
-    before = _drawn(lambda: _gauged_train(5), {})
-    fs = _gauged_train(5)
+    before = _drawn(lambda: _gauged_train(7), {})
+    fs = _gauged_train(7)
     fs.route()
     assert not _moved(before, _drawn(lambda: fs, {}))
     again = Flowsheet.from_dict(json.loads(json.dumps(fs.to_dict())))
     assert not _moved(before, _drawn(lambda: again, {}))
-    for sheet in (fs, again, _gauged_train(5)):
+    for sheet in (fs, again, _gauged_train(7)):
         sheet.layout()
         assert not _moved(before, _drawn(lambda: sheet, {}))
 
 
 def test_a_y_pin_keeps_a_sheet_that_fits_in_one_band() -> None:
-    before = _drawn(lambda: _gauged_train(5), {})
-    assert not _moved(before, _drawn(lambda: _gauged_train(5), {"E-1": before["E-1"].y}))
-    after = _drawn(lambda: _gauged_train(5), {"E-1": before["E-1"].y + 40.0})
+    before = _drawn(lambda: _gauged_train(7), {})
+    assert not _moved(before, _drawn(lambda: _gauged_train(7), {"E-1": before["E-1"].y}))
+    after = _drawn(lambda: _gauged_train(7), {"E-1": before["E-1"].y + 40.0})
     assert not _folded(after)
 
 
 def test_a_sheet_edited_until_it_is_too_wide_is_folded() -> None:
-    fs = _gauged_train(5)
+    fs = _gauged_train(7)
     fs.route()
-    after = _drawn(lambda: _gauged_train(7, fs), {})
-    assert not _moved(_drawn(lambda: _gauged_train(7), {}), after)
-    assert _folded(after)
+    last = next(u for u in fs.units if u.name == "E-5")
+    assert isinstance(last, D.ShellAndTubeExchanger)
+    exchanger = fs.add(D.ShellAndTubeExchanger("E-7"))
+    fs.connect(last.shell_out, exchanger.tube_in)
+    fs.connect(exchanger.tube_out, fs.add(U.Pump("P-8")).suction)
+    assert _folded(_drawn(lambda: fs, {}))
 
 
 @pytest.mark.parametrize("by", [0.0, 100.0])
