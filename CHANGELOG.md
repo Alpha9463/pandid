@@ -203,6 +203,9 @@ These are removed in 0.4.0.
 
 ### Fixed
 
+- A sheet is folded into bands only where it is too wide once drawn; one that
+  fits after its empty bands are closed, and prints no more than about a tenth
+  smaller, is drawn in one band.
 - `validate()` reports a `row=` pin the drawing does not keep as
   `pin-not-honored`, naming the pins that put the unit in its row.
 - Pinning a unit's `y` where it is already drawn, in a fresh script, leaves every

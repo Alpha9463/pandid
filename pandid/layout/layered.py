@@ -287,7 +287,9 @@ def place_equipment(fs: Flowsheet, units: list[Unit], links: list[Link],
     ``fs._level_flags`` set, each stack :func:`_level` finds moves to
     level its pipe from a flag; ``fs._flags_off`` records whether one is
     left where it is. With ``fs._upright_stations`` set, neighbours in a
-    column keep the upright pipe a link between them needs.
+    column keep the upright pipe a link between them needs. With
+    ``fs._unfolded`` set, the drawing is not folded; ``fs._folded``
+    records whether it is.
 
     With ``y`` pins, heights start from the drawing without them, at the
     centres in ``fs._unpinned``, or from the layout without them where
@@ -376,9 +378,9 @@ def place_equipment(fs: Flowsheet, units: list[Unit], links: list[Link],
     xs = _columns(layers, segs, fs._lanes, texts)
     plain = _columns(layers, segs, False, texts)
     fs._widened = any(xs[n] != plain[n] for n in xs if n.members)
-    if (not ypins or fs._unpinned) and not any(
-            u._pin is not None and u._pin.x is not None for u in units):
-        _fold(layers, segs, xs, pkg, not ypins)
+    fs._folded = (not fs._unfolded and (not ypins or bool(fs._unpinned))
+                  and not any(u._pin is not None and u._pin.x is not None for u in units)
+                  and _fold(layers, segs, xs, pkg, not ypins))
     lift = 0.0 if ypins else MARGIN - min(n.y - n.pad.north for n in nodes)
     # Shift free units to put the first x-pinned unit on its pin.
     slide = next((pinned_x(u) - xs[node] - node.dx[u] + _shift(u)
@@ -1407,7 +1409,7 @@ def _level(layers: dict[int, list[_Node]], segs: list[_Seg], held: dict[_Node, f
 
 
 def _fold(layers: dict[int, list[_Node]], segs: list[_Seg], xs: dict[_Node, float],
-          pkg: dict[_Node, int], stack: bool) -> None:
+          pkg: dict[_Node, int], stack: bool) -> bool:
     """Fold a drawing wider than :data:`BAND_WIDTH` into bands.
 
     A band ends at the layer in its second half that the fewest pipe
@@ -1428,6 +1430,11 @@ def _fold(layers: dict[int, list[_Node]], segs: list[_Seg], xs: dict[_Node, floa
     stack : bool
         Move each band below the one before; if False, only fold it
         back to the left.
+
+    Returns
+    -------
+    bool
+        Whether the drawing is folded.
     """
     keys = sorted(layers)
     left = {k: min(xs[n] - n.pad.west for n in layers[k]) for k in keys}
@@ -1459,6 +1466,7 @@ def _fold(layers: dict[int, list[_Node]], segs: list[_Seg], xs: dict[_Node, floa
             xs[n] -= dx
             n.y += dy
         bottom = max(n.y + n.h + n.pad.south for n in nodes)
+    return len(bands) > 1
 
 
 def _gap(upper: _Node, lower: _Node, rises: dict[frozenset[_Node], float]) -> float:
