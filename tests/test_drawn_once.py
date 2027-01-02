@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import random
 from contextlib import nullcontext
 from typing import Any
 
 import pytest
 
 from pandid import Annotation, ControlValve, Feed, Flowsheet, Product, Pump, Valve, Vessel
-from pandid.layout.control import _count_flaws
+from pandid.layout.control import _count_flaws, _shared, _shared_pairs
 from pandid.routing import DefaultRouter
 
 #: Attributes of the sheet the kept answers are found by.
@@ -149,3 +150,25 @@ def test_the_kept_answers_are_found_by_all_they_read(monkeypatch: pytest.MonkeyP
     monkeypatch.undo()
     assert len(counted) >= 2
     assert read & private <= _KEYED | _FIXED | {"_once"}
+
+
+def test_shared_runs_are_counted_as_each_pair_is_judged() -> None:
+    """The sweep over the tracks finds what comparing every pair does."""
+    rng = random.Random(0)
+    ends = (0.0, 0.5, 1.0, 1.5, 2.0, 3.7)
+    found = 0
+    for _ in range(500):
+        runs = []
+        for _ in range(8):
+            a = (rng.choice(ends), rng.choice(ends))
+            b = (rng.choice(ends), rng.choice(ends))
+            runs.append((rng.randrange(4), a, rng.choice([b, (b[0], a[1]), (a[0], b[1] + 0.3)])))
+        pairs = sum(
+            _shared(a, b, c, d)
+            for i, (k, a, b) in enumerate(runs)
+            for m, c, d in runs[i + 1 :]
+            if m != k
+        )
+        assert _shared_pairs(runs) == pairs
+        found += pairs
+    assert found
