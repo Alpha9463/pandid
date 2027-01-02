@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from typing import Optional, Sequence
 
-from pandid.routing.astar import OPPOSITE
 from pandid.routing.visibility import TRAVEL
 
 Point = tuple[float, float]
+
+OPPOSITE = {"N": "S", "S": "N", "E": "W", "W": "E"}
 
 
 def min_bends(a: Point, dir_a: str, b: Point, dir_b: str) -> int:

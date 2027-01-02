@@ -5,8 +5,6 @@ import itertools
 import re
 import warnings
 from collections.abc import Callable
-from types import SimpleNamespace
-from typing import cast
 
 import pytest
 
@@ -20,7 +18,7 @@ from pandid.portgeom import outward_dir
 from pandid.routing import DefaultRouter, _fallback_path
 from pandid.routing import astar
 from pandid.routing.astar import CrossingIndex, committed_segments, find_path
-from pandid.routing.visibility import TAG_CLEAR, Rect, VisibilityGraph, clear_gaps
+from pandid.routing.visibility import TAG_CLEAR, LaneGrid, Rect, VisibilityGraph
 
 
 #: Blocker width, height, label side and corner; whether the router recovers
@@ -46,7 +44,7 @@ def test_a_blocked_nozzle_escapes_by_a_reachable_lane_or_reports_its_fallback(ca
     stream = fs.connect(feed.outlet, product.inlet)
     fs.layout()
     graph = VisibilityGraph(fs)
-    assert (graph.port_projs[("F", "outlet")] not in graph.nodes) is hidden
+    assert graph.holds(graph.port_projs[("F", "outlet")]) is not hidden
 
     fs.route()
 
@@ -131,21 +129,34 @@ def test_a_lane_a_pixel_off_a_unit_carries_no_route_along_it():
     assert "route-along-unit" not in {issue.code for issue in fs.validate()}
 
 
-def test_clear_gaps_closes_the_run_a_span_reaches_into():
-    """Close each lane gap that an obstacle span reaches into."""
-    lane = [0.0, 10.0, 20.0, 30.0, 40.0]
-    # Close both middle gaps for a span that reaches into them.
-    assert clear_gaps(lane, [(15.0, 25.0)]) == [True, False, False, True]
-    # Leave a gap open when the span only touches its node.
-    assert clear_gaps(lane, [(20.0, 30.0)]) == [True, True, False, True]
-    assert clear_gaps(lane, [(0.0, 10.0)]) == [False, True, True, True]
-    # Handle spans beyond the lane and spans covering all of it.
-    assert clear_gaps(lane, [(50.0, 60.0)]) == [True] * 4
-    assert clear_gaps(lane, [(-5.0, 45.0)]) == [False] * 4
-    assert clear_gaps(lane, []) == [True] * 4
-    # Report no gaps for a lane with fewer than two coordinates.
-    assert clear_gaps([7.0], [(0.0, 10.0)]) == []
-    assert clear_gaps([], [(0.0, 10.0)]) == []
+def test_a_box_closes_the_gaps_it_reaches_into():
+    """Close each gap a box overlaps, its edges included, and no gap it only meets at an end."""
+
+    def gaps(lo: float, hi: float, across: tuple[float, float] = (-1.0, 1.0)) -> list[int]:
+        """Return the gaps on the lane y=0, and on x=0 once turned, past a box ``lo`` to ``hi``."""
+        lanes = [0.0, 10.0, 20.0, 30.0, 40.0]
+        east = LaneGrid(lanes, [0.0], [Rect(lo, hi, *across)], []).east
+        south = LaneGrid([0.0], lanes, [Rect(*across, lo, hi)], []).south
+        assert east == south
+        assert east[-1] == 0, "a gap leads off the last lane"
+        return list(east[:-1])
+
+    # Close every gap a box reaches into from between two lanes.
+    assert gaps(15.0, 25.0) == [1, 0, 0, 1]
+    # Keep the gaps that only touch the box's ends.
+    assert gaps(20.0, 30.0) == [1, 1, 0, 1]
+    assert gaps(0.0, 10.0) == [0, 1, 1, 1]
+    # Keep every gap past either end of the lane, and close all a longer box covers.
+    assert gaps(50.0, 60.0) == gaps(-20.0, -10.0) == [1, 1, 1, 1]
+    assert gaps(-5.0, 45.0) == [0, 0, 0, 0]
+    # Close a lane that runs along the box's side, and keep one beside it.
+    assert gaps(-5.0, 45.0, (0.0, 9.0)) == gaps(-5.0, 45.0, (-9.0, 0.0)) == [0, 0, 0, 0]
+    assert gaps(-5.0, 45.0, (0.5, 9.0)) == [1, 1, 1, 1]
+    # A box with no width closes only the gap it stands in.
+    assert gaps(15.0, 15.0) == [1, 0, 1, 1]
+    assert gaps(20.0, 20.0) == [1, 1, 1, 1]
+    # Build a grid with no lanes.
+    assert LaneGrid([], [], [], []).node((0.0, 0.0)) is None
 
 
 def test_the_obstacle_index_sees_what_an_exhaustive_scan_sees():
@@ -167,32 +178,25 @@ def test_the_obstacle_index_sees_what_an_exhaustive_scan_sees():
     fs.layout()
 
     graph = VisibilityGraph(fs)
-    assert len(graph.obstacles) >= 8 and len(graph.nodes) >= 500  # Require a non-trivial graph.
+    points = [(x, y) for y in graph.ys for x in graph.xs]
+    assert len(graph.obstacles) >= 8 and len(points) >= 500  # Require a non-trivial graph.
 
-    scanned_nodes = {
-        (x, y)
-        for x in graph.xs
-        for y in graph.ys
-        if not any(o.x_min < x < o.x_max and o.y_min < y < o.y_max for o in graph.obstacles)
-    }
-    assert graph.nodes == scanned_nodes
+    scanned = [
+        not any(o.x_min < x < o.x_max and o.y_min < y < o.y_max for o in graph.obstacles)
+        for x, y in points
+    ]
+    assert [graph.holds(point) for point in points] == scanned
 
-    scanned_edges = {n: [] for n in scanned_nodes}
-    for y in graph.ys:
-        valid_x = [x for x in graph.xs if (x, y) in scanned_nodes]
-        for i in range(len(valid_x) - 1):
-            x1, x2 = valid_x[i], valid_x[i + 1]
-            if not any(o.intersects_segment(x1, y, x2, y) for o in graph.obstacles):
-                scanned_edges[(x1, y)].append((x2, y))
-                scanned_edges[(x2, y)].append((x1, y))
-    for x in graph.xs:
-        valid_y = [y for y in graph.ys if (x, y) in scanned_nodes]
-        for i in range(len(valid_y) - 1):
-            y1, y2 = valid_y[i], valid_y[i + 1]
-            if not any(o.intersects_segment(x, y1, x, y2) for o in graph.obstacles):
-                scanned_edges[(x, y1)].append((x, y2))
-                scanned_edges[(x, y2)].append((x, y1))
-    assert graph.edges == scanned_edges
+    for lanes, neighbours in ((graph.xs, graph.ys), (graph.ys, graph.xs)):
+        across = lanes is graph.xs
+        for other in neighbours:
+            for a, b in zip(lanes, lanes[1:]):
+                p, q = ((a, other), (b, other)) if across else ((other, a), (other, b))
+                clear = not any(o.intersects_segment(*p, *q) for o in graph.obstacles)
+                there, back = graph.edges_between(p, q)
+                assert graph.edges_between(q, p) == (back, there)
+                assert (there in graph.clear_edges(p)) is clear
+                assert (back in graph.clear_edges(q)) is clear
 
 
 def test_outward_dir():
@@ -415,7 +419,7 @@ def test_find_path_names_the_endpoint_it_cannot_search_from():
     fs = _straight_run()
     fs.layout()
     graph = VisibilityGraph(fs)
-    node = next(iter(graph.nodes))
+    node = (graph.xs[0], graph.ys[0])
     with pytest.raises(ValueError, match="non-finite start"):
         find_path(graph, (float("nan"), 0.0), node)
     with pytest.raises(ValueError, match="non-finite goal"):
@@ -466,14 +470,19 @@ def test_crossing_index_crosses_counts_rather_than_answers_yes_or_no():
     assert not index.crosses((50.0, 5.0), "v")
 
 
-def _graph(*paths: list[tuple[float, float]]) -> VisibilityGraph:
-    """Build a stand-in search graph that joins consecutive points of each path."""
-    edges: dict[tuple[float, float], list[tuple[float, float]]] = {}
+def _graph(*paths: list[tuple[float, float]]) -> LaneGrid:
+    """Build a grid whose only clear gaps join consecutive points of each path."""
+    xs, ys = (sorted({point[k] for path in paths for point in path}) for k in (0, 1))
+    graph = LaneGrid(xs, ys, [], [])
+    graph.east[:] = graph.south[:] = bytes(len(xs) * len(ys))
     for path in paths:
         for a, b in zip(path, path[1:]):
-            edges.setdefault(a, []).append(b)
-            edges.setdefault(b, []).append(a)
-    return cast(VisibilityGraph, SimpleNamespace(nodes=set(edges), edges=edges, recycle_y=[]))
+            m, n = graph.node(a), graph.node(b)
+            assert m is not None and n is not None
+            step, clear = (1, graph.east) if a[1] == b[1] else (len(xs), graph.south)
+            for node in range(min(m, n), max(m, n), step):
+                clear[node] = 1
+    return graph
 
 
 def test_a_route_that_crosses_two_streams_costs_twice():
@@ -592,15 +601,13 @@ def test_a_side_arrival_pays_the_bend_it_draws_into_the_goal_stub(
     """Prefer the arrival in line with the goal stub, one bend fewer."""
     inline = [(0.0, 0.0), (40.0, 0.0), (40.0, 20.0)]
     side = [(0.0, 0.0), (0.0, 20.0), (40.0, 20.0)]
-    dearer = {((0.0, 0.0), (40.0, 0.0)): 5.0}  # Make the inline arrival 5 px dearer.
-    routed = find_path(
-        _graph(inline, side), (0.0, 0.0), (40.0, 20.0), None, "N", dearer, crossing_index=index
-    )
+    graph = _graph(inline, side)
+    dearer = {graph.edges_between(*inline[:2])[0]: 5.0}  # Make the inline arrival 5 px dearer.
+    routed = find_path(graph, (0.0, 0.0), (40.0, 20.0), None, "N", dearer, crossing_index=index)
     assert routed == inline, f"turned into the stub from the side: {routed}"
 
 
-@pytest.mark.parametrize("side_first", [False, True], ids=["inline-first", "side-first"])
-def test_a_side_arrival_wins_a_tie_with_an_inline_arrival(side_first: bool) -> None:
+def test_a_side_arrival_wins_a_tie_with_an_inline_arrival() -> None:
     """Keep the side arrival when both draw two bends over the same length."""
     inline = [(0.0, 0.0), (0.0, 10.0), (40.0, 10.0), (40.0, 20.0)]
     side = [(0.0, 0.0), (0.0, 20.0), (40.0, 20.0)]
@@ -609,9 +616,8 @@ def test_a_side_arrival_wins_a_tie_with_an_inline_arrival(side_first: bool) -> N
     assert side_cost < inline_cost
     assert side_cost == pytest.approx(inline_cost)
 
-    graph = _graph(side, inline) if side_first else _graph(inline, side)
-    routed = find_path(graph, (0.0, 0.0), (40.0, 20.0), None, "N")
-    assert routed == side, f"broke the tie towards the inline arrival: {routed}"
+    routed = find_path(_graph(inline, side), (0.0, 0.0), (40.0, 20.0), None, "N")
+    assert (0.0, 20.0) in routed, f"broke the tie towards the inline arrival: {routed}"
 
 
 def test_the_estimate_keeps_every_search_on_a_grid_cheapest(monkeypatch: pytest.MonkeyPatch):
@@ -633,12 +639,31 @@ def test_the_estimate_keeps_every_search_on_a_grid_cheapest(monkeypatch: pytest.
         assert guided == pytest.approx(blind, abs=1e-9), (start, goal, start_dir, goal_dir)
 
 
+def test_a_search_keeps_its_choice_among_equal_paths():
+    """Return the same one of many equal paths, in every quarter and with lines to cross."""
+    ticks = [0.0, 10.0, 20.1, 30.0]
+    graph = LaneGrid(ticks, ticks, [], [])
+    index = CrossingIndex()
+    index.record([(5.0, 0.0), (5.0, 30.0)])
+    nw, ne, sw, se = (0.0, 0.0), (30.0, 0.0), (0.0, 30.0), (30.0, 30.0)
+    for start, goal, corner in ((nw, se, ne), (se, nw, sw), (ne, sw, se), (sw, ne, se)):
+        path = find_path(graph, start, goal, crossing_index=index)
+        assert len(path) == 7 and corner in path, (start, goal, path)
+
+    # Pass a box in the middle on its west or north side, whichever way the line runs.
+    even = [0.0, 10.0, 20.0]
+    graph = LaneGrid(even, even, [Rect(5.0, 15.0, 5.0, 15.0)], [])
+    top, bottom, left, right = (10.0, 0.0), (10.0, 20.0), (0.0, 10.0), (20.0, 10.0)
+    for a, b, side in ((top, bottom, left), (left, right, top)):
+        assert side in find_path(graph, a, b) and side in find_path(graph, b, a)
+
+
 def test_a_recycle_search_returns_the_cheapest_path():
     """Estimate a recycle's remaining bend at the recycle's own bend cost."""
     west = [(0.0, 0.0), (0.0, 50.0), (0.0, 100.0), (100.0, 100.0)]
     east = [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0)]
     graph = _graph(west, east)
-    penalties = {((0.0, 0.0), (100.0, 0.0)): 100.0}
+    penalties = {graph.edges_between(*east[:2])[0]: 100.0}
     routed = find_path(graph, (0.0, 0.0), (100.0, 100.0), edge_penalties=penalties, is_recycle=True)
     assert routed == west, f"returned the dearer route: {routed}"
 

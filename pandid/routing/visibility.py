@@ -71,68 +71,194 @@ class Rect:
         return False
 
 
-def clear_gaps(lane: List[float], spans: List[Tuple[float, float]]) -> List[bool]:
-    """Return whether each gap between lane coordinates is clear.
+#: Directions an edge may run in; ``d ^ 1`` is opposite ``d``.
+DIRECTIONS = "WENS"
+
+
+class LaneGrid:
+    """Grid of crossing lanes, with the gaps that obstacles close.
+
+    Node ``k`` is the crossing of ``xs[k % len(xs)]`` and
+    ``ys[k // len(xs)]``. Edge ``4 * k + d`` runs from node ``k`` to the
+    next lane in direction ``DIRECTIONS[d]``.
 
     Parameters
     ----------
-    lane : list[float]
-        Sorted node coordinates along one lane.
-    spans : list[tuple[float, float]]
-        Obstacle spans ``(lo, hi)`` on that lane.
+    xs, ys : list[float]
+        Sorted lane coordinates, each once.
+    obstacles : list[Rect]
+        Boxes an edge may neither enter nor run along.
+    recycle_y : list[float]
+        Horizontal lanes kept for recycles.
 
-    Returns
-    -------
-    list[bool]
-        One flag per gap between neighbouring coordinates.
-    """
-    clear = [True] * max(len(lane) - 1, 0)
-    for lo, hi in spans:
-        first = max(bisect_right(lane, lo) - 1, 0)
-        last = min(bisect_left(lane, hi), len(clear))
-        for k in range(first, last):
-            clear[k] = False
-    return clear
-
-
-def hugging_edges(
-    edges: Dict[Tuple[float, float], List[Tuple[float, float]]],
-    xs: List[float],
-    ys: List[float],
-    bodies: List[Tuple["Unit", Rect]],
-) -> Dict[Tuple[Tuple[float, float], Tuple[float, float]], Set[int]]:
-    """Return the edges that run within :data:`EDGE_TOL` outside a side.
-
-    Parameters
+    Attributes
     ----------
-    edges : dict
-        Clear neighbours of each node.
     xs, ys : list[float]
         Sorted lane coordinates.
+    cols, rows : dict[float, int]
+        Index of each lane by its x or y.
+    obstacles : list[Rect]
+        Boxes an edge may neither enter nor run along.
+    recycle_y : list[float]
+        Horizontal lanes kept for recycles.
+    east, south : bytearray
+        By node, 1 where the gap to the next lane that way is clear. The
+        last lane's is 0, so the gap west of column 0 and the gap north
+        of row 0, read by negative or wrapped index, are closed too.
+    """
+
+    def __init__(self, xs: List[float], ys: List[float], obstacles: List[Rect],
+                 recycle_y: List[float]):  # numpydoc ignore=GL08
+        self.xs, self.ys, self.obstacles, self.recycle_y = xs, ys, obstacles, recycle_y
+        self.cols = {x: i for i, x in enumerate(xs)}
+        self.rows = {y: j for j, y in enumerate(ys)}
+        width = len(xs)
+        self.east = bytearray((b"\1" * (width - 1) + b"\0") * len(ys)) if xs else bytearray()
+        self.south = bytearray(b"\1" * (width * (len(ys) - 1)) + b"\0" * width)
+        for o in obstacles:
+            # The lanes that meet the box, and the gaps that reach inside it.
+            i0, i1 = bisect_left(xs, o.x_min), bisect_right(xs, o.x_max)
+            j0, j1 = bisect_left(ys, o.y_min), bisect_right(ys, o.y_max)
+            left, right = max(bisect_right(xs, o.x_min) - 1, 0), bisect_left(xs, o.x_max)
+            top, bottom = max(bisect_right(ys, o.y_min) - 1, 0), bisect_left(ys, o.y_max)
+            for row in range(j0 * width, j1 * width, width):
+                self.east[row + left:row + right] = bytes(right - left)
+            for row in range(top * width, bottom * width, width):
+                self.south[row + i0:row + i1] = bytes(i1 - i0)
+
+    def node(self, point: Tuple[float, float]) -> "int | None":
+        """Return the node at a point.
+
+        Parameters
+        ----------
+        point : tuple[float, float]
+            Point to look up.
+
+        Returns
+        -------
+        int or None
+            The node, or None where no two lanes cross.
+        """
+        i, j = self.cols.get(point[0]), self.rows.get(point[1])
+        return None if i is None or j is None else j * len(self.xs) + i
+
+    def holds(self, point: Tuple[float, float]) -> bool:
+        """Return whether a point is a node outside every obstacle.
+
+        Parameters
+        ----------
+        point : tuple[float, float]
+            Point to test.
+
+        Returns
+        -------
+        bool
+            True at a node that is in no obstacle's interior.
+        """
+        x, y = point
+        return self.node(point) is not None and not any(
+            o.x_min < x < o.x_max and o.y_min < y < o.y_max for o in self.obstacles)
+
+    def clear_edges(self, point: Tuple[float, float]) -> List[int]:
+        """Return the clear edges from a point.
+
+        Parameters
+        ----------
+        point : tuple[float, float]
+            Point to leave.
+
+        Returns
+        -------
+        list[int]
+            The edges, none if the point is no node.
+        """
+        node = self.node(point)
+        if node is None:
+            return []
+        gaps = ((self.east, node - 1), (self.east, node),
+                (self.south, node - len(self.xs)), (self.south, node))
+        return [4 * node + d for d, (clear, gap) in enumerate(gaps) if clear[gap]]
+
+    def edges_between(self, a: Tuple[float, float], b: Tuple[float, float]) -> Tuple[int, ...]:
+        """Return the edges that join two points.
+
+        Parameters
+        ----------
+        a, b : tuple[float, float]
+            Points to join.
+
+        Returns
+        -------
+        tuple[int, ...]
+            The edge from ``a`` and the one from ``b``, or none unless
+            the points are neighbouring nodes.
+        """
+        m, n = self.node(a), self.node(b)
+        if m is None or n is None:
+            return ()
+        for d, step in enumerate((-1, 1, -len(self.xs), len(self.xs))):
+            if n == m + step and (a[1] == b[1]) is (d < 2):
+                return 4 * m + d, 4 * n + (d ^ 1)
+        return ()
+
+
+def hugging_edges(grid: LaneGrid, bodies: List[Tuple["Unit", Rect]]) -> Dict[int, Set[int]]:
+    """Return the clear edges that run within :data:`EDGE_TOL` outside a side.
+
+    Parameters
+    ----------
+    grid : LaneGrid
+        Lanes to search.
     bodies : list[tuple[Unit, Rect]]
         Unit bodies with their units.
 
     Returns
     -------
-    dict[tuple[tuple[float, float], tuple[float, float]], set[int]]
+    dict[int, set[int]]
         ``id()`` of each unit beside each such edge, by edge both ways.
     """
-    out: Dict[Tuple[Tuple[float, float], Tuple[float, float]], Set[int]] = {}
+    out: Dict[int, Set[int]] = {}
+    xs, ys, width = grid.xs, grid.ys, len(grid.xs)
     for unit, o in bodies:
-        for row, lo, hi, start, end in ((True, o.y_min, o.y_max, o.x_min, o.x_max),
-                                        (False, o.x_min, o.x_max, o.y_min, o.y_max)):
-            across, along = (ys, xs) if row else (xs, ys)
-            near = (across[bisect_right(across, lo - EDGE_TOL):bisect_left(across, lo)]
-                    + across[bisect_right(across, hi):bisect_left(across, hi + EDGE_TOL)])
+        for d, clear, across, lo, hi, along, start, end in (
+                (1, grid.east, ys, o.y_min, o.y_max, xs, o.x_min, o.x_max),
+                (3, grid.south, xs, o.x_min, o.x_max, ys, o.y_min, o.y_max)):
+            near = (*range(bisect_right(across, lo - EDGE_TOL), bisect_left(across, lo)),
+                    *range(bisect_right(across, hi), bisect_left(across, hi + EDGE_TOL)))
             for c in near:
-                for t in along[:bisect_left(along, end)]:
-                    node = (t, c) if row else (c, t)
-                    for other in edges.get(node, ()):
-                        reach, lane = (other[0], other[1]) if row else (other[1], other[0])
-                        if lane == c and reach > max(t, start):
-                            for edge in ((node, other), (other, node)):
-                                out.setdefault(edge, set()).add(id(unit))
+                for t in range(max(bisect_right(along, start) - 1, 0), bisect_left(along, end)):
+                    node, ahead = (c * width + t, 1) if d == 1 else (t * width + c, width)
+                    if clear[node]:
+                        for edge in (4 * node + d, 4 * (node + ahead) + d - 1):
+                            out.setdefault(edge, set()).add(id(unit))
     return out
+
+
+def edges_inside(grid: LaneGrid, box: Tuple[float, float, float, float]) -> List[int]:
+    """Return the edges whose middle lies strictly inside a box.
+
+    Parameters
+    ----------
+    grid : LaneGrid
+        Lanes to search.
+    box : tuple[float, float, float, float]
+        ``(x_min, y_min, x_max, y_max)``.
+
+    Returns
+    -------
+    list[int]
+        The edges, both ways along each gap.
+    """
+    xs, ys, width = grid.xs, grid.ys, len(grid.xs)
+    x0, y0, x1, y1 = box
+    cols = [i for i, x in enumerate(xs) if x0 < x < x1]
+    rows = [j for j, y in enumerate(ys) if y0 < y < y1]
+    east = [j * width + i for i in range(len(xs) - 1) if x0 < (xs[i] + xs[i + 1]) / 2 < x1
+            for j in rows]
+    south = [j * width + i for j in range(len(ys) - 1) if y0 < (ys[j] + ys[j + 1]) / 2 < y1
+             for i in cols]
+    return ([edge for k in east for edge in (4 * k + 1, 4 * (k + 1))]
+            + [edge for k in south for edge in (4 * k + 3, 4 * (k + width) + 2)])
 
 
 TRAVEL: Dict[str, Tuple[int, float]] = {
@@ -263,7 +389,7 @@ def _tag_halo(u: "Unit", f) -> "Rect | None":
     return Rect(f.x + f.w, f.x + f.w + label_w + 15 + fail, cy - 10, cy + 10)
 
 
-class VisibilityGraph:
+class VisibilityGraph(LaneGrid):
     """Graph of clear orthogonal lanes around units, tags and package frames.
 
     Parameters
@@ -287,13 +413,6 @@ class VisibilityGraph:
         Port escape node by ``(unit name, port name)``.
     recycle_y : list[float]
         Recycle lanes above and below the drawing.
-    xs, ys : list[float]
-        Sorted lane coordinates.
-    nodes : set[tuple[float, float]]
-        Lane intersections outside every obstacle's interior.
-    edges : dict[tuple[float, float], list[tuple[float, float]]]
-        Clear neighbours of each node.
-
     Raises
     ------
     ValueError
@@ -437,46 +556,7 @@ class VisibilityGraph:
             for x in [min_x - 40.0, max_x + 40.0]:
                 x_set.add(x)
 
-        self.xs = sorted(x_set)
-        self.ys = sorted(y_set)
-        xs, ys = self.xs, self.ys
-
-        blocked_on_row: List[Set[float]] = [set() for _ in ys]
-        blocked_on_col: List[Set[float]] = [set() for _ in xs]
-        for o in self.obstacles:
-            i0, i1 = bisect_right(xs, o.x_min), bisect_left(xs, o.x_max)
-            j0, j1 = bisect_right(ys, o.y_min), bisect_left(ys, o.y_max)
-            inside_x, inside_y = xs[i0:i1], ys[j0:j1]
-            for j in range(j0, j1):
-                blocked_on_row[j].update(inside_x)
-            for i in range(i0, i1):
-                blocked_on_col[i].update(inside_y)
-
-        row_spans: List[List[Tuple[float, float]]] = [[] for _ in ys]
-        col_spans: List[List[Tuple[float, float]]] = [[] for _ in xs]
-        for o in self.obstacles:
-            for j in range(bisect_left(ys, o.y_min), bisect_right(ys, o.y_max)):
-                row_spans[j].append((o.x_min, o.x_max))
-            for i in range(bisect_left(xs, o.x_min), bisect_right(xs, o.x_max)):
-                col_spans[i].append((o.y_min, o.y_max))
-
-        self.edges: Dict[Tuple[float, float], List[Tuple[float, float]]] = {}
-        for y, blocked, spans in zip(ys, blocked_on_row, row_spans):
-            row = [(x, y) for x in xs if x not in blocked]
-            links: List[List[Tuple[float, float]]] = [[] for _ in row]
-            for k, clear in enumerate(clear_gaps([x for x, _ in row], spans)):
-                if clear:
-                    links[k].append(row[k + 1])
-                    links[k + 1].append(row[k])
-            self.edges.update(zip(row, links))
-        self.nodes: Set[Tuple[float, float]] = set(self.edges)
-
-        for x, blocked, spans in zip(xs, blocked_on_col, col_spans):
-            col = [(x, y) for y in ys if y not in blocked]
-            for k, clear in enumerate(clear_gaps([y for _, y in col], spans)):
-                if clear:
-                    self.edges[col[k]].append(col[k + 1])
-                    self.edges[col[k + 1]].append(col[k])
+        super().__init__(sorted(x_set), sorted(y_set), self.obstacles, self.recycle_y)
 
     def reachable_projection(
         self,
@@ -519,7 +599,7 @@ class VisibilityGraph:
             if reach > distance:
                 continue
             candidate = (coordinate, anchor[1]) if axis == 0 else (anchor[0], coordinate)
-            if not self.edges.get(candidate):
+            if not self.clear_edges(candidate):
                 continue
             cx, cy = candidate
             if any(

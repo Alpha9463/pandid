@@ -9,13 +9,15 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, NamedTuple
 
+from pandid.units import _Families
+
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterable, Sequence
+    from collections.abc import Collection, Iterable, Iterator, Sequence
 
     from pandid.geometry import Frame
     from pandid.ports import Port
     from pandid.render.symbols import Overlay
-    from pandid.units import Unit, _Families
+    from pandid.units import Unit
 
 
 def _sym(unit: "Unit"):
@@ -236,8 +238,6 @@ def _placed_sym(unit: "Unit", placed):
     Symbol
         The unit's symbol, with its families on the chosen faces.
     """
-    from pandid.units import _Families
-
     if isinstance(unit, _Families):
         return unit.symbol(family_faces(unit, placed) or stated_faces(unit, placed))
     return _sym(unit)
@@ -295,8 +295,39 @@ def _drawn_placements(unit: "Unit", port_name: str, w: float, h: float,
     dict[str, tuple[float, float]]
         Face to point from the box's top-left, own face first.
     """
-    if sym is None:
-        sym = _sym(unit)
+    out: dict[str, tuple[float, float]] = {}
+    for face, point in _placements(unit, port_name, w, h, rot, mirrored, mirror_y,
+                                   _sym(unit) if sym is None else sym):
+        out.setdefault(face, point)
+    return out
+
+
+def _placements(unit: "Unit", port_name: str, w: float, h: float, rot: int,
+                mirrored: bool, mirror_y: bool, sym
+                ) -> "Iterator[tuple[str, tuple[float, float]]]":
+    """Yield each placement a symbol offers a port, as drawn.
+
+    Parameters
+    ----------
+    unit : Unit
+        Unit that owns the port.
+    port_name : str
+        Port name or alias.
+    w, h : float
+        Placed box size.
+    rot : int
+        Clockwise turn in degrees: 0, 90, 180 or 270.
+    mirrored, mirror_y : bool
+        Left-right and top-bottom flips.
+    sym : Symbol
+        Symbol to read.
+
+    Yields
+    ------
+    tuple[str, tuple[float, float]]
+        Face, and point from the box's top-left, own face first. A face
+        may repeat; its first point is the one drawn.
+    """
     port_name = unit._canonical_port_name(port_name)
     anchor = unit._symbol_anchor(port_name)
     menu = (getattr(sym, "port_faces", None) or {}).get(anchor)
@@ -311,7 +342,6 @@ def _drawn_placements(unit: "Unit", port_name: str, w: float, h: float,
     else:
         # An unanchored port falls back to the symbol's centre.
         coords = [sym.ports.get(anchor, (sym.width / 2, sym.height / 2))]
-    out: dict[str, tuple[float, float]] = {}
     for px, py in coords:
         if unit.kind in ("feed", "product"):
             # A flag port's y scales with the flag; its x does not.
@@ -321,8 +351,7 @@ def _drawn_placements(unit: "Unit", port_name: str, w: float, h: float,
             (lx, ly), (ox, oy, iw, ih) = _to_box(sym, px, py, w, h, rot, mirrored, mirror_y)
             face = (drawn_side(declared, rot, mirrored, mirror_y) if declared is not None
                     else outward_dir(lx - ox, ly - oy, iw, ih, unit.kind, anchor, mirrored))
-        out.setdefault(face, (lx, ly))
-    return out
+        yield face, (lx, ly)
 
 
 def _to_box(sym, px: float, py: float, w: float, h: float, rot: int,
@@ -901,11 +930,13 @@ def _face_and_point(unit: "Unit", frame, port_name: str
     want = (getattr(unit, "_port_faces", None) or {}).get(canonical)
     if want is None:
         want = (getattr(frame, "port_faces", None) or {}).get(canonical)
-    placements = _drawn_placements(unit, port_name, frame.w, frame.h, rot, mirrored,
-                                   mirror_y, _placed_sym(unit, frame))
-    if want is not None and want not in placements:
-        raise unreachable_face(unit, port_name, want, list(placements))
-    return next(iter(placements.items())) if want is None else (want, placements[want])
+    sym = _placed_sym(unit, frame)
+    for face, point in _placements(unit, port_name, frame.w, frame.h, rot, mirrored, mirror_y,
+                                   sym):
+        if want is None or face == want:
+            return face, point
+    raise unreachable_face(unit, port_name, str(want), list(
+        _drawn_placements(unit, port_name, frame.w, frame.h, rot, mirrored, mirror_y, sym)))
 
 
 def _shared_point(unit: "Unit", frame, port_name: str, face: str,
