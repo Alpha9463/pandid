@@ -1,7 +1,6 @@
 """What validate() reports after a render, and that following a finding's advice clears it."""
 
 from collections.abc import Callable
-from dataclasses import replace
 from typing import Any
 
 import pytest
