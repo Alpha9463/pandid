@@ -4,14 +4,18 @@ import bisect
 import heapq
 import math
 from dataclasses import dataclass, field
-from typing import Dict, List, Literal, Optional, Tuple
+from typing import Dict, List, Literal, Optional, Sequence, Tuple
 from pandid.portgeom import COMPASS
-from pandid.routing.visibility import VisibilityGraph
+from pandid.routing.visibility import DIRECTIONS, LaneGrid
 
 BEND_PENALTY = 500.0
 
 
 Axis = Literal["h", "v"]
+
+
+#: Spans ``(lo, hi)`` of the lines at each lane.
+_Spans = List[Sequence[Tuple[float, float]]]
 
 
 CROSSING_PENALTY = 10.0
@@ -33,13 +37,6 @@ FENCE_PENALTY = 4 * BEND_PENALTY
 #: Discount on the bend a side arrival turns into the goal stub, so the
 #: side arrival wins an exact tie.
 SIDE_ARRIVAL_TIE = 1e-6
-
-
-#: Crossing queries before a search caches the sorted tracks locally.
-_INLINE_CROSSING_QUERY_THRESHOLD = 500
-
-
-_AXIS: Dict[str, Axis] = {"E": "h", "W": "h", "N": "v", "S": "v"}
 
 
 @dataclass
@@ -228,31 +225,56 @@ def committed_segments(path: List[Tuple[float, float]]) -> List[Tuple[Axis, floa
 MAX_EXPANSIONS_PER_NODE = 16
 MIN_EXPANSION_BUDGET = 50_000
 
-OPPOSITE = {"N": "S", "S": "N", "E": "W", "W": "E"}
 
-
-def get_dir(p1: Tuple[float, float], p2: Tuple[float, float]) -> Optional[str]:
-    """Return the compass direction from p1 to p2, x first.
+def _by_lane(lines: Dict[float, List[Tuple[float, float]]], lanes: List[float],
+             index: Dict[float, int]) -> Tuple[_Spans, _Spans]:
+    """Split the lines on one axis into those on a lane and those between.
 
     Parameters
     ----------
-    p1, p2 : tuple[float, float]
-        Start and end points.
+    lines : dict[float, list[tuple[float, float]]]
+        Spans ``(lo, hi)`` by track.
+    lanes : list[float]
+        Sorted lane coordinates.
+    index : dict[float, int]
+        Index of each lane.
 
     Returns
     -------
-    str or None
-        ``"E"`` or ``"W"``, else ``"S"`` or ``"N"``; None if equal.
+    tuple[list[Sequence], list[Sequence]]
+        Spans on each lane, and between each lane and the next.
     """
-    if p1[0] < p2[0]:
-        return "E"
-    if p1[0] > p2[0]:
-        return "W"
-    if p1[1] < p2[1]:
-        return "S"
-    if p1[1] > p2[1]:
-        return "N"
-    return None
+    on: _Spans = [()] * len(lanes)
+    between: _Spans = [()] * len(lanes)
+    for track, spans in lines.items():
+        if track in index:
+            on[index[track]] = spans
+        elif lanes and lanes[0] < track < lanes[-1]:
+            gap = bisect.bisect_left(lanes, track) - 1
+            between[gap] = (*between[gap], *spans)
+    return on, between
+
+
+def _around(spans: Sequence[Tuple[float, float]], at: float) -> int:
+    """Count the spans that strictly contain a coordinate.
+
+    Parameters
+    ----------
+    spans : Sequence[tuple[float, float]]
+        Spans ``(lo, hi)``.
+    at : float
+        Coordinate.
+
+    Returns
+    -------
+    int
+        Number of spans.
+    """
+    count = 0
+    for lo, hi in spans:
+        if lo < at < hi:
+            count += 1
+    return count
 
 
 def heuristic(a: Tuple[float, float], b: Tuple[float, float],
@@ -294,12 +316,12 @@ def heuristic(a: Tuple[float, float], b: Tuple[float, float],
 
 
 def find_path(
-    graph: VisibilityGraph,
+    graph: LaneGrid,
     start: Tuple[float, float],
     goal: Tuple[float, float],
     start_dir: Optional[str] = None,
     goal_dir: Optional[str] = None,
-    edge_penalties: Optional[Dict[Tuple[Tuple[float, float], Tuple[float, float]], float]] = None,
+    edge_penalties: Optional[Dict[int, float]] = None,
     is_recycle: bool = False,
     crossing_index: Optional[CrossingIndex] = None,
     nozzle_index: Optional[CrossingIndex] = None,
@@ -308,15 +330,15 @@ def find_path(
 
     Parameters
     ----------
-    graph : VisibilityGraph
-        Graph to search.
+    graph : LaneGrid
+        Lanes to search.
     start, goal : tuple[float, float]
         Escape nodes of the source and destination ports.
     start_dir, goal_dir : str or None, optional
         Outward directions at the source and destination ports.
     edge_penalties : dict, optional
-        Penalties on directed edges: lanes beside a unit and runs used
-        by earlier routes.
+        Penalties by directed edge of ``graph``: lanes beside a unit and
+        runs used by earlier routes.
     is_recycle : bool, default=False
         Favour recycle lanes and halve the bend cost.
     crossing_index : CrossingIndex or None, optional
@@ -345,21 +367,48 @@ def find_path(
                 f"no state and never return."
             )
 
-    if edge_penalties is None:
-        edge_penalties = {}
+    source, target = graph.node(start), graph.node(goal)
+    if source is None or target is None:
+        return [start] if start == goal else []
 
-    budget = max(MIN_EXPANSION_BUDGET, MAX_EXPANSIONS_PER_NODE * len(graph.nodes))
+    xs, ys, width = graph.xs, graph.ys, len(graph.xs)
+    bend = BEND_PENALTY / 2.0 if is_recycle else BEND_PENALTY
+    penalties = edge_penalties or {}
+    # The rows other lines pay to run on, and the only ones free to a recycle.
+    recycle_rows = {graph.rows[y] for y in graph.recycle_y}
+    if is_recycle:
+        recycle_rows |= {source // width, target // width}
+    lines = crossing_index or CrossingIndex()
+    on_col, in_col_gap = _by_lane(lines.v, xs, graph.cols)
+    on_row, in_row_gap = _by_lane(lines.h, ys, graph.rows)
+    heads = nozzle_index or CrossingIndex()
+    head_on_col, _ = _by_lane(heads.v, xs, graph.cols)
+    head_on_row, _ = _by_lane(heads.h, ys, graph.rows)
+
+    # Direction 4 is that of a start, or a goal, with no direction.
+    came = DIRECTIONS.index(start_dir) if start_dir else 4
+    out = DIRECTIONS.index(goal_dir) if goal_dir else 4
+    at_goal = CROSSING_PENALTY * lines.crosses(goal, "h" if out < 2 else "v") if goal_dir else 0.0
+
+    # Each direction's step to the next node, the gaps that way, and how
+    # far before the node, and before its lane, that gap is kept. The next
+    # direction may be any but back.
+    steps = ((0, -1, graph.east, 1, 1), (1, 1, graph.east, 0, 0),
+             (2, -width, graph.south, width, 1), (3, width, graph.south, 0, 0))
+    onward = [[step for step in steps if step[0] != d ^ 1] for d in range(5)]
+
+    budget = max(MIN_EXPANSION_BUDGET, MAX_EXPANSIONS_PER_NODE * len(xs) * len(ys))
     expansions = 0
-    crossing_queries = 0
-    horizontal_tracks: Optional[List[float]] = None
-    vertical_tracks: Optional[List[float]] = None
+    heappop, heappush = heapq.heappop, heapq.heappush
 
-    # Each state links to the state it was reached from.
-    queue: List[Tuple[float, float, int, Tuple[float, float], Optional[str], Optional[tuple]]] = []
-    heapq.heappush(queue, (0, 0, 0, start, start_dir, None))
+    # A state is a node and the direction it was reached in, and links to
+    # the nodes before it.
+    queue: List[Tuple[float, float, int, int, int, Optional[tuple]]] = [
+        (0, 0, 0, source, came, None)]
 
-    # Cheapest cost each state was queued at.
-    best: Dict[Tuple[Tuple[float, float], Optional[str]], float] = {(start, start_dir): 0.0}
+    # Cheapest cost each state was queued at, and each node's estimate.
+    best: Dict[int, float] = {5 * source + came: 0.0}
+    estimates: Dict[int, float] = {}
 
     counter = 1
 
@@ -368,105 +417,82 @@ def find_path(
         if expansions > budget:
             raise RuntimeError(
                 f"routing {start} -> {goal} expanded {expansions} states over "
-                f"{len(graph.nodes)} graph nodes, past the {budget} this graph "
+                f"{len(xs) * len(ys)} graph nodes, past the {budget} this graph "
                 f"is allowed, without settling. The search is not converging: "
                 f"suspect a coordinate that does not compare, or a cost that "
                 f"keeps falling."
             )
-        _, g, _, current, cur_dir, parent = heapq.heappop(queue)
+        _, g, _, node, came, parent = heappop(queue)
 
-        if current == goal:
-            path = [current]
+        if node == target:
+            path = [node]
             while parent is not None:
                 node, parent = parent
                 path.append(node)
-            return path[::-1]
+            return [start] + [(xs[k % width], ys[k // width]) for k in path[-2::-1]]
 
-        if best[(current, cur_dir)] < g:
+        if best[5 * node + came] < g:
             continue
-        link = (current, parent)
+        link = (node, parent)
+        row, col = divmod(node, width)
+        x, y = xs[col], ys[row]
 
-        for neighbor in graph.edges.get(current, []):
-            ndir = get_dir(current, neighbor)
-
-            if cur_dir and ndir == OPPOSITE[cur_dir]:
+        for d, step, clear, before, back in onward[came]:
+            if not clear[node - before]:
+                continue
+            neighbor = node + step
+            if neighbor == target and d == out:
                 continue
 
-            if neighbor == goal and goal_dir and ndir == goal_dir:
-                continue
-
-            dist = abs(neighbor[0] - current[0]) + abs(neighbor[1] - current[1])
-            cost = g + dist + edge_penalties.get((current, neighbor), 0.0)
-
-            if crossing_index is not None:
-                crossing_queries += 1
-                if crossing_queries <= _INLINE_CROSSING_QUERY_THRESHOLD:
-                    cost += CROSSING_PENALTY * crossing_index.crossings_along(current, neighbor)
-                else:
-                    if horizontal_tracks is None or vertical_tracks is None:
-                        horizontal_tracks = crossing_index._sorted_keys("h")
-                        vertical_tracks = crossing_index._sorted_keys("v")
-                    if current[1] == neighbor[1] and current[0] != neighbor[0]:
-                        y = current[1]
-                        xlo, xhi = sorted((current[0], neighbor[0]))
-                        i0 = bisect.bisect_right(vertical_tracks, xlo)
-                        i1 = bisect.bisect_left(vertical_tracks, xhi)
-                        if i0 != i1:
-                            cost += CROSSING_PENALTY * sum(
-                                1
-                                for x in vertical_tracks[i0:i1]
-                                for lo, hi in crossing_index.v[x]
-                                if lo < y < hi
-                            )
-                    elif current[0] == neighbor[0] and current[1] != neighbor[1]:
-                        x = current[0]
-                        ylo, yhi = sorted((current[1], neighbor[1]))
-                        i0 = bisect.bisect_right(horizontal_tracks, ylo)
-                        i1 = bisect.bisect_left(horizontal_tracks, yhi)
-                        if i0 != i1:
-                            cost += CROSSING_PENALTY * sum(
-                                1
-                                for y in horizontal_tracks[i0:i1]
-                                for lo, hi in crossing_index.h[y]
-                                if lo < x < hi
-                            )
+            if d < 2:
+                gap = col - back
+                cost = g + (xs[gap + 1] - xs[gap])
+                crossed, at = in_col_gap[gap], y
+            else:
+                gap = row - back
+                cost = g + (ys[gap + 1] - ys[gap])
+                crossed, at = in_row_gap[gap], x
+            penalty = penalties.get(4 * node + d)
+            if penalty:
+                cost += penalty
+            if crossed:
+                cost += CROSSING_PENALTY * _around(crossed, at)
 
             # Charge passing straight through another line's arrowhead.
-            if nozzle_index is not None and cur_dir and ndir == cur_dir:
-                cost += NOZZLE_PENALTY * nozzle_index.crosses(current, _AXIS[cur_dir])
+            if d == came:
+                crossed = head_on_col[col] if d < 2 else head_on_row[row]
+                if crossed:
+                    cost += NOZZLE_PENALTY * _around(crossed, at)
 
-            bend_cost = BEND_PENALTY
-            if is_recycle:
-                bend_cost = BEND_PENALTY / 2.0
-                if (
-                    current[1] == neighbor[1]
-                    and current[1] not in graph.recycle_y
-                    and current[1] not in (start[1], goal[1])
-                ):
-                    cost += dist * 10.0
-            else:
-                if current[1] == neighbor[1] and current[1] in graph.recycle_y:
+            if d < 2:
+                if is_recycle:
+                    if row not in recycle_rows:
+                        cost += (xs[gap + 1] - xs[gap]) * 10.0
+                elif row in recycle_rows:
                     cost += 100000.0
 
-            if cur_dir and ndir != cur_dir:
-                cost += bend_cost
-            elif cur_dir and crossing_index is not None:
-                cost += CROSSING_PENALTY * crossing_index.crosses(current, _AXIS[cur_dir])
+            if d == came:
+                crossed = on_col[col] if d < 2 else on_row[row]
+                if crossed:
+                    cost += CROSSING_PENALTY * _around(crossed, at)
+            elif came < 4:
+                cost += bend
 
-            if neighbor == goal and goal_dir:
-                if ndir != OPPOSITE[goal_dir]:
-                    cost += bend_cost - SIDE_ARRIVAL_TIE
-                elif crossing_index is not None:
-                    cost += CROSSING_PENALTY * crossing_index.crosses(goal, _AXIS[goal_dir])
+            if neighbor == target and goal_dir:
+                cost += at_goal if d == out ^ 1 else bend - SIDE_ARRIVAL_TIE
 
-            seen = best.get((neighbor, ndir))
+            state = 5 * neighbor + d
+            seen = best.get(state)
             if seen is not None and seen <= cost:
                 continue
-            best[(neighbor, ndir)] = cost
+            best[state] = cost
 
-            h = heuristic(neighbor, goal, bend_cost, goal_dir)
+            h = estimates.get(neighbor)
+            if h is None:
+                h = estimates[neighbor] = heuristic(
+                    (xs[neighbor % width], ys[neighbor // width]), goal, bend, goal_dir)
 
             counter += 1
-            heapq.heappush(queue, (cost + h, cost, counter, neighbor, ndir, link))
+            heappush(queue, (cost + h, cost, counter, neighbor, d, link))
 
     return []

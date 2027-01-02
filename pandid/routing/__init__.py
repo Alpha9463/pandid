@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 
     from pandid.flowsheet import Flowsheet
     from pandid.routing.astar import CrossingIndex
+    from pandid.routing.visibility import LaneGrid
     from pandid.streams import Stream
 
 __all__ = ["DefaultRouter"]
@@ -23,7 +24,7 @@ def _clamp_projection(
     proj: tuple[float, float],
     d: str,
     target: tuple[float, float],
-    nodes: set[tuple[float, float]],
+    grid: "LaneGrid",
 ) -> tuple[float, float]:
     """Clamp an escape node to the peer's lane if the stub crosses it.
 
@@ -37,8 +38,8 @@ def _clamp_projection(
         Outward port direction.
     target : tuple[float, float]
         Escape node at the other end of the stream.
-    nodes : set[tuple[float, float]]
-        Visibility graph nodes.
+    grid : LaneGrid
+        Lanes of the sheet.
 
     Returns
     -------
@@ -55,7 +56,7 @@ def _clamp_projection(
         lo, hi = (px, ax) if d == "W" else (ax, px)
         cand = (tx, ay) if lo < tx < hi else proj
     # Keep the nominal node if the graph has no node on that lane.
-    return cand if cand in nodes else proj
+    return cand if grid.holds(cand) else proj
 
 
 def _fallback_path(
@@ -312,7 +313,8 @@ class DefaultRouter:
         from pandid.package import frame as package_frame
         from pandid.render.svg import tap_lines, tap_route
         from pandid.render.symbols import ARROWHEAD
-        from pandid.routing.visibility import VisibilityGraph, hugging_edges, share_escape_room
+        from pandid.routing.visibility import (VisibilityGraph, edges_inside, hugging_edges,
+                                               share_escape_room)
         from pandid.routing.astar import (CROSSING_PENALTY, FENCE_PENALTY, TOUCH_PENALTY,
                                           CrossingIndex, find_path)
         from pandid.routing.separation import preview_separated_waypoints
@@ -322,8 +324,7 @@ class DefaultRouter:
         # Price arrowheads and lanes beside units where route() asks,
         # but not on the routes layout sets pipe furniture on.
         priced = fs._priced and not fs._laying_out
-        hugging = (hugging_edges(graph.edges, graph.xs, graph.ys, graph.body_obstacles)
-                   if priced else {})
+        hugging = hugging_edges(graph, graph.body_obstacles) if priced else {}
         # The first arrowhead length of each line out of each nozzle,
         # but a balloon's, which moves with the routes.
         heads = CrossingIndex()
@@ -333,15 +334,12 @@ class DefaultRouter:
                     (px, py), _, face = resolve_port(port.owner, port.owner.frame, port.name)
                     dx, dy = COMPASS[face]
                     heads.record([(px, py), (px + ARROWHEAD * dx, py + ARROWHEAD * dy)])
-        edge_penalties: dict[tuple[tuple[float, float], tuple[float, float]], float]
-        edge_penalties = defaultdict(float)
+        edge_penalties: dict[int, float] = defaultdict(float)
         for run in hugging:
             edge_penalties[run] += TOUCH_PENALTY
         taps = [(u.host, tap_route(u, tap, centre)) for u, tap, centre in tap_lines(fs)]
         # Each package's units and the lane edges inside its frame.
-        fences = [(set(p.units), [(a, b) for a, ends in graph.edges.items() for b in ends
-                                  if box[0] < (a[0] + b[0]) / 2 < box[2]
-                                  and box[1] < (a[1] + b[1]) / 2 < box[3]])
+        fences = [(set(p.units), edges_inside(graph, box))
                   for p in ([] if fs._laying_out else fs.packages)
                   if (box := package_frame(p)) is not None]
         routed: list["Stream"] = []
@@ -432,8 +430,8 @@ class DefaultRouter:
 
             # Clamp each stand-off to the peer's lane, then share the
             # room between two facing ports.
-            start_proj = _clamp_projection(start, start_proj, start_dir, goal_proj, graph.nodes)
-            goal_proj = _clamp_projection(goal, goal_proj, goal_dir, start_proj, graph.nodes)
+            start_proj = _clamp_projection(start, start_proj, start_dir, goal_proj, graph)
+            goal_proj = _clamp_projection(goal, goal_proj, goal_dir, start_proj, graph)
             start_proj, goal_proj = share_escape_room(
                 start, start_dir, start_proj, goal, goal_dir, goal_proj, graph.obstacles
             )
@@ -474,8 +472,8 @@ class DefaultRouter:
                 searched[id(stream)] = (crossing_index, path)
                 # Penalise used segments for later streams.
                 for u_node, v_node in zip(path, path[1:]):
-                    edge_penalties[(u_node, v_node)] += 2000.0
-                    edge_penalties[(v_node, u_node)] += 2000.0
+                    for edge in graph.edges_between(u_node, v_node):
+                        edge_penalties[edge] += 2000.0
             else:
                 searched[id(stream)] = (crossing_index, [])
                 path = _fallback_path(
@@ -539,12 +537,12 @@ class DefaultRouter:
                 charges = {(c, after[c]): CROSSING_PENALTY * n
                            for c, n in zip(found[id(s)], extra) if n > 0 and c in after}
                 for a, b in after.items():
-                    for edge in ((a, b), (b, a)):
+                    for edge in graph.edges_between(a, b):
                         edge_penalties[edge] += charges.get((a, b), 0.0) - 2000.0
                 route_one(s, drawn)
                 for (a, b), cost in charges.items():
-                    edge_penalties[(a, b)] -= cost
-                    edge_penalties[(b, a)] -= cost
+                    for edge in graph.edges_between(a, b):
+                        edge_penalties[edge] -= cost
             separate_streams(fs)
         # Keep the routes layout sets pipe furniture on.
         if fs._lanes and not fs._laying_out and relane(fs, escapes, graph):
