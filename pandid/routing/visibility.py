@@ -102,7 +102,9 @@ class LaneGrid:
     recycle_y : list[float]
         Horizontal lanes kept for recycles.
     east, south : bytearray
-        By node, 1 where the gap to the next lane that way is clear.
+        By node, 1 where the gap to the next lane that way is clear. The
+        last lane's is 0, so the gap west of column 0 and the gap north
+        of row 0, read by negative or wrapped index, are closed too.
     """
 
     def __init__(self, xs: List[float], ys: List[float], obstacles: List[Rect],

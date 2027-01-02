@@ -374,10 +374,10 @@ def find_path(
     xs, ys, width = graph.xs, graph.ys, len(graph.xs)
     bend = BEND_PENALTY / 2.0 if is_recycle else BEND_PENALTY
     penalties = edge_penalties or {}
-    lanes = {graph.rows[y] for y in graph.recycle_y}
+    # The rows other lines pay to run on, and the only ones free to a recycle.
+    recycle_rows = {graph.rows[y] for y in graph.recycle_y}
     if is_recycle:
-        # A recycle pays to run on any row but its own ends' and the lanes.
-        lanes |= {source // width, target // width}
+        recycle_rows |= {source // width, target // width}
     lines = crossing_index or CrossingIndex()
     on_col, in_col_gap = _by_lane(lines.v, xs, graph.cols)
     on_row, in_row_gap = _by_lane(lines.h, ys, graph.rows)
@@ -385,13 +385,14 @@ def find_path(
     head_on_col, _ = _by_lane(heads.v, xs, graph.cols)
     head_on_row, _ = _by_lane(heads.h, ys, graph.rows)
 
-    # Direction 4 is that of a start with no direction.
+    # Direction 4 is that of a start, or a goal, with no direction.
     came = DIRECTIONS.index(start_dir) if start_dir else 4
     out = DIRECTIONS.index(goal_dir) if goal_dir else 4
     at_goal = CROSSING_PENALTY * lines.crosses(goal, "h" if out < 2 else "v") if goal_dir else 0.0
 
     # Each direction's step to the next node, the gaps that way, and how
-    # far before the node and before its lane the gap is kept.
+    # far before the node, and before its lane, that gap is kept. The next
+    # direction may be any but back.
     steps = ((0, -1, graph.east, 1, 1), (1, 1, graph.east, 0, 0),
              (2, -width, graph.south, width, 1), (3, width, graph.south, 0, 0))
     onward = [[step for step in steps if step[0] != d ^ 1] for d in range(5)]
@@ -465,9 +466,9 @@ def find_path(
 
             if d < 2:
                 if is_recycle:
-                    if row not in lanes:
+                    if row not in recycle_rows:
                         cost += (xs[gap + 1] - xs[gap]) * 10.0
-                elif row in lanes:
+                elif row in recycle_rows:
                     cost += 100000.0
 
             if d == came:
