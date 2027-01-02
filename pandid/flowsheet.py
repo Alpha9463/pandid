@@ -3796,8 +3796,10 @@ class Flowsheet:
 
         lines = [port.stream for unit in units for port in unit.ports.values()
                  if port.stream is not None]
-        if (self._route_only(router, lines)
-                and _kept(before, off, self._judged(tags), _taps_off(self), trade)):
+        # Count the lines under tags only where the other counts keep it.
+        if (self._route_only(router, lines) and all(
+                _kept(before, off, self._judged(counted), _taps_off(self), trade)
+                for counted in sorted({False, tags}))):
             return True
         self._put_geometry(drawn, keep_manual=False)
         return False
