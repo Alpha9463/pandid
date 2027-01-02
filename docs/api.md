@@ -205,8 +205,6 @@ returns the declared face. An unpinned block sizes itself for its ports and name
 
 ## How layout works
 
-Connect the equipment and pandid places it. Then correct what reads badly.
-
 ### Where units go
 
 - **Columns.** Units stand in columns, left to right, each after the units that
@@ -232,10 +230,10 @@ Every edit lays the whole sheet out again. Only pins keep a unit in place.
 |---|---|
 | Add a unit, line, valve or balloon | Any unit may. |
 | `unit.pin(y=...)` | Nothing else where the unit is already drawn there; otherwise other units may shift to suit. |
-| `unit.pin(x=...)` | On a sheet in one band, every unit slides by the same amount. |
+| `unit.pin(x=...)` | On a sheet in one band, every unit slides by the same amount. Once another unit is pinned by `x=` too, the spacing changes and other units may shift. |
 | `unit.pin(col=..., row=...)` | The unit, and others to suit. |
 | `line.via([...])` | Any unit may. The points are fixed pixels and do not follow. |
-| Any of these but `col=` and `row=`, on a [held](#hold-a-drawing-and-change-one-thing) sheet | Only the unit you pin. |
+| Any of these on a [held](#hold-a-drawing-and-change-one-thing) sheet | No equipment but the unit you pin by `x=` or `y=`. Lines, valves and balloons are placed again and may shift. `col=` and `row=` do nothing, and nothing reports it. |
 
 Use `col=` and `row=` to say which unit comes before or above which, and `x=` and
 `y=` for an exact place in pixels. `col=` counts from 0 at the left and `row=`
@@ -264,18 +262,18 @@ fs.add_instrument("PI", 101, sensing=duty, face="N")
 
 fs.render("pumps.svg", diagram="p&id")         # the drawing to hold
 for unit in fs.units:
-    if getattr(unit, "on", None) is None:      # an end fitting stays on its nozzle
+    if unit.frame.col is not None:             # equipment, not valves or balloons
         unit.pin(port=None, x=unit.frame.x, y=unit.frame.y)
 
 spare.pin(port=None, y=spare.frame.y + 40)     # the one change
 fs.render("pumps.svg", diagram="p&id")
 ```
 
-Write further changes below the loop; one above it changes the drawing being
-held. Hold before adding a unit, too: the new one goes where there is room. The
-loop also holds valves, balloons and the units of a package, so move a unit's
-valves and balloons with it, by `pin()`. A held balloon no longer answers to
-`face=`, `at=` or `offset=`.
+The pump's valves, balloons, motor and end fittings go with it. Write further
+changes below the loop; one above it changes the drawing being held. Hold before
+adding a unit, too: the new one goes where there is room. Add a valve station
+before, since held equipment makes no room for it. Holding can add a
+`run-off-elevation` finding for a small step that was already drawn.
 
 ### The order to work in
 
@@ -283,17 +281,17 @@ valves and balloons with it, by `pin()`. A held balloon no longer answers to
 2. Render, call `fs.validate()` and look at the drawing.
 3. Mark recycles.
 4. Order units with `col=` and `row=`.
-5. Move balloons with `face=`, `at=` and `offset=`.
-6. Hold the drawing, then place units with `x=` and `y=`.
-7. Draw lines with `via()`.
+5. Hold the drawing, then place units with `x=` and `y=`, and move balloons with
+   `attach()`.
+6. Draw lines with `via()`.
 
 | Problem | First call to try |
 |---|---|
 | A unit in the wrong place | `unit.pin(col=..., row=...)` |
-| A line through a unit it does not join | `unit.pin(x=..., y=...)`, clear of the line |
+| A line through a unit it does not join | On a held sheet, `unit.pin(x=..., y=...)`, clear of the line |
 | A small step in a line | `unit.pin(port="inlet", y=...)`, level with the nozzle at the other end |
 | Two lines too close, or a detour | `line.via([...])`; if the line has a valve or fitting, `pin()` a unit it joins |
-| A balloon's tap line along the wrong line | `face=` or `at=`, then `offset=`, on `add_instrument()`; if it is pinned, `pin(x=..., y=...)` |
+| A balloon's tap line along the wrong line | `balloon.attach(unit, face=...)` or `balloon.attach(line, at=...)`, then `offset=`; if it is pinned, `pin(x=..., y=...)` |
 | A unit off the top or left of the sheet | `unit.pin(port=None, x=..., y=...)`, 0 or more |
 
 ## Placement

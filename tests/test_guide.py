@@ -65,7 +65,7 @@ def _pumps() -> tuple[Flowsheet, Pump, Pump, Stream]:
 
 
 def test_the_guide_example_draws_a_clean_sheet(tmp_path, monkeypatch):
-    """Check the guide's example draws a clean sheet, and its hold moves one unit."""
+    """Check the guide's example is clean, and its hold moves the pump with its balloon."""
     monkeypatch.chdir(tmp_path)
     namespace: dict[str, object] = {}
     fs = _run(_example(), namespace)
@@ -73,18 +73,24 @@ def test_the_guide_example_draws_a_clean_sheet(tmp_path, monkeypatch):
     assert fs.validate() == []
     before = _at(fs)
     _run(_example(2), namespace)
-    fs.route()
-    assert _moved(before, fs) == {"P-101": (0, 40)}
+    fs.render("moved.svg", diagram="p&id")
+    moved = _moved(before, fs)
+    assert moved["P-101"] == moved["PI-102"] == (40, 0)
+    assert moved.keys() <= {"P-101", "PI-102", "FT-101", "FIC-101"}
+    assert fs.validate() == []
 
 
 def test_the_layout_snippet_moves_only_the_unit_it_names(tmp_path, monkeypatch):
-    """Check the API reference's hold moves the spare pump alone and leaves no finding."""
+    """Check the API reference's hold moves the spare pump and its valve, and is clean."""
     monkeypatch.chdir(tmp_path)
     code = _snippets()
     build, _ = code.split("for unit in fs.units:")
     before = _at(_run(build, {}))
     fs = _run(code, {})
-    assert _moved(before, fs) == {"P-101B": (0, 40)}
+    moved = _moved(before, fs)
+    assert moved["P-101B"] == (0, 40)
+    assert moved["HV-101"][1] == 40
+    assert moved.keys() == {"P-101B", "HV-101"}
     assert fs.validate() == []
 
 
@@ -111,6 +117,19 @@ def test_what_a_lone_coordinate_pin_moves(axis, by, slides):
     assert _moved(before, fs) == (dict.fromkeys(before, (40, 0)) if slides else {})
 
 
+def test_a_second_x_pin_ends_the_slide():
+    """Check a unit pinned by ``x`` stays where another unit's ``x`` pin moves that unit."""
+    fs, duty, _, line = _pumps()
+    fs.route()
+    feed = line.source.owner
+    assert feed.frame and duty.frame
+    at = feed.frame.x
+    feed.pin(port=None, x=at)
+    duty.pin(x=duty.frame.x + 40)
+    fs.route()
+    assert feed.frame.x == at
+
+
 def test_rows_order_the_units_pinned_by_row():
     """Check two pumps pinned by column and row swap places."""
     fs, duty, spare, _ = _pumps()
@@ -130,11 +149,12 @@ def test_rows_with_no_column_order_the_whole_sheet():
 
 
 def _hold(fs: Flowsheet) -> dict[str, tuple[float, float]]:
-    """Draw a sheet, pin every unit where it is drawn, and return the corners."""
+    """Draw a sheet, pin its equipment where it is drawn, and return the corners."""
     fs.route()
     for unit in fs.units:
         assert unit.frame
-        unit.pin(port=None, x=unit.frame.x, y=unit.frame.y)
+        if unit.frame.col is not None:
+            unit.pin(port=None, x=unit.frame.x, y=unit.frame.y)
     return _at(fs)
 
 
@@ -147,6 +167,21 @@ def test_a_held_sheet_keeps_its_units_when_one_is_added():
     fs.add_instrument("PI", 101, sensing=duty)
     fs.route()
     assert _moved(before, fs) == {}
+
+
+def test_a_balloon_moves_by_face_on_a_held_sheet():
+    """Check ``attach()`` moves a balloon after the hold, and ``row=`` moves nothing."""
+    fs, duty, spare, _ = _pumps()
+    gauge = fs.add_instrument("PI", 101, sensing=duty, face="N")
+    before = _hold(fs)
+    spare.pin(row=0)
+    duty.pin(row=1)
+    fs.route()
+    assert _moved(before, fs) == {}
+    gauge.attach(duty, face="S")
+    fs.route()
+    assert _moved(before, fs).keys() == {"PI-101"}
+    assert _at(fs)["PI-101"][1] > _at(fs)["P-1A"][1]
 
 
 def test_via_points_stay_when_the_unit_moves():

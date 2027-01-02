@@ -62,6 +62,7 @@ Ports:
     HeatExchanger, Condenser,
     ShellAndTubeExchanger       tube_in, tube_out, shell_in, shell_out
     Heater / Cooler             inlet, outlet, utility_in / utility_out
+    Reactor                     feed_1, outlet, vent, duty, drive
     Vessel, Tank                inlet, outlet, vent, relief, drain
     Separator                   feed, vapor, liquid
     Cyclone                     feed, overflow, underflow
@@ -83,12 +84,13 @@ Layout:
 - Wrong order: unit.pin(col=..., row=...), from 0 at the top left. Pin every
   unit whose order matters; unit.frame.col and .row are as drawn.
 - Wrong place: x= alone slides the whole sheet and y= may shift other units,
-  so render, hold every unit where it is drawn, then move one::
+  so render, hold the equipment where it is drawn, then move one unit. Its
+  valves and balloons go with it::
 
     for unit in fs.units:
-        if getattr(unit, "on", None) is None:  # not an end fitting
+        if unit.frame.col is not None:  # equipment, not valves or balloons
             unit.pin(port=None, x=unit.frame.x, y=unit.frame.y)
-    pump.pin(port=None, y=pump.frame.y + 40)
+    pump.pin(port=None, x=pump.frame.x + 40)
 
 - Wrong line: line.via([(x, y), ...]) last, on a held sheet; its points are
   fixed pixels that do not follow a unit.
