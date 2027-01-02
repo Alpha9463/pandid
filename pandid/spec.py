@@ -704,9 +704,9 @@ _INSTRUMENT_KEYS = {
 }
 # The three ways an instrument entry names its anchor.
 _ANCHOR_KEYS = ("sensing", "acting_on", "near")
-# Keys of a balloon entry: an instrument entry's, less the tag and
-# anchor, plus balloon_of.
-_BALLOON_KEYS = ({"balloon_of"} | _INSTRUMENT_KEYS) - {"type", "number", "taps", "element",
+# Keys of a balloon entry: an instrument entry's, less the tag, anchor
+# and at, plus balloon_of.
+_BALLOON_KEYS = ({"balloon_of"} | _INSTRUMENT_KEYS) - {"type", "number", "at", "taps", "element",
                                                     *_ANCHOR_KEYS}
 # quadrants: key -> ISO quadrant letter; keys match Instrument.annotate.
 _QUADRANT_KEYS = {"safety": "a", "variable": "b", "high": "c", "low": "d"}
@@ -1338,19 +1338,11 @@ def _read_balloon(fs: Flowsheet, entry: Mapping[str, Any], where: str) -> Instru
             f"A balloon carries the tag of the element it is drawn for, so that "
             f"element has to be in the 'units:' section"
         )
-    kwargs: dict[str, Any] = {}
-    if "at" in entry:
-        at = entry["at"]
-        kwargs["at"] = at if isinstance(at, str) else _number(at, f"{where}.at")
-    kwargs.update(_read_fields(entry, where, ((("offset", "angle", "width", "height"), _number),
-                                              (("face", "variant", "display", "label_pos",
-                                                "function"),
-                                               _text),
-                                              (("description", "reference"), _drawn))))
-    # A text at: is a face, warned of once the entry is read.
-    old = kwargs.pop("at") if isinstance(kwargs.get("at"), str) and "face" not in kwargs else None
-    if old is not None:
-        kwargs["face"] = old
+    kwargs = _read_fields(entry, where, ((("offset", "angle", "width", "height"), _number),
+                                         (("face", "variant", "display", "label_pos",
+                                           "function"),
+                                          _text),
+                                         (("description", "reference"), _drawn)))
     with _blame(where, (TypeError, ValueError)):
         inst = fs.add_balloon(element, **kwargs)
     # add_balloon added the balloon; set the remaining fields here.
@@ -1362,7 +1354,6 @@ def _read_balloon(fs: Flowsheet, entry: Mapping[str, Any], where: str) -> Instru
         _read_pin(inst, entry["pin"], f"{where}.pin")
     if "port_faces" in entry:
         _read_port_faces(inst, entry["port_faces"], f"{where}.port_faces")
-    inst._deprecate_at(old, inst.face)
     return inst
 
 

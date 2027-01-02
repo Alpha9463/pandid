@@ -7,10 +7,7 @@ import os
 import random
 import subprocess
 import sys
-import warnings
 from pathlib import Path
-
-import pytest
 
 from pandid import Flowsheet, devices as D, units as U
 from pandid.geometry import Frame
@@ -356,27 +353,3 @@ def _shipped_unit_classes() -> list[type[U.Unit]]:
         if cls.__module__.partition(".")[0] == "pandid":
             found[cls] = None
     return list(found)
-
-
-def test_a_placement_hint_is_deprecated() -> None:
-    """Check that ``PLACES`` or ``LAYOUT_CONFIDENCE`` on a subclass warns and is reported."""
-
-    class Placed(U.Pump):
-        PLACES = {"suction": "W"}
-
-    class Confident(U.Pump):
-        LAYOUT_CONFIDENCE = 4
-
-    for hinted in (Placed, Confident):
-        fs = Flowsheet("hinted")
-        with pytest.warns(DeprecationWarning, match="PLACES or LAYOUT_CONFIDENCE") as caught:
-            fs.add(hinted("P-1"))
-        found = [issue.message for issue in fs.validate() if issue.code == "deprecated"]
-        assert found == [str(caught[0].message)], f"{hinted.__name__}: {found}"
-
-    with warnings.catch_warnings(record=True) as heard:
-        warnings.simplefilter("always")
-        for cls in _shipped_unit_classes():
-            cls("X-1")
-    stated = [str(w.message) for w in heard if "PLACES or LAYOUT_CONFIDENCE" in str(w.message)]
-    assert not stated, stated

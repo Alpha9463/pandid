@@ -14,7 +14,6 @@ from pathlib import Path
 from string import Formatter
 from typing import Any, Callable, Literal, TYPE_CHECKING, TypeVar
 
-from pandid.deprecation import Deprecation
 from pandid.document import StreamLabelOptions, StreamTableOptions
 from pandid.stations import (
     DEFAULT_BYPASS_RISE,
@@ -418,14 +417,6 @@ def _stated(**kwargs: "float | str | None") -> dict[str, Any]:
         Arguments with a value.
     """
     return {name: value for name, value in kwargs.items() if value is not None}
-
-
-#: Deprecation of add_control_loop(controller_at=).
-_CONTROLLER_AT = Deprecation(
-    what="add_control_loop(controller_at=...)",
-    instead="controller_face=...",
-    removed_in="0.3.0",
-)
 
 
 def _functional_code(loop: "Loop", stated: str | None, default: str, role: str) -> str:
@@ -1391,7 +1382,7 @@ class Flowsheet:
                        sensing: "Stream | Unit | None" = None,
                        acting_on: "Stream | Unit | None" = None,
                        near: "Stream | Unit | None" = None,
-                       at: float | str | None = None, face: str | None = None,
+                       at: float | None = None, face: str | None = None,
                        offset: float = 45.0, angle: float = 90.0,
                        variant: str = "default", **kwargs) -> "Instrument":
         """Add an ISA-5.1 instrument balloon.
@@ -1411,8 +1402,8 @@ class Flowsheet:
             Host the balloon commands.
         near : Stream or Unit or None, optional
             Host the balloon is placed by.
-        at : float, str or None, optional
-            Fraction along a stream host; a unit face here is deprecated.
+        at : float or None, optional
+            Fraction along a stream host.
         face : str or None, optional
             Face of a unit host, as for :meth:`Instrument.attach`.
         offset : float, default=45.0
@@ -1437,11 +1428,6 @@ class Flowsheet:
             If an argument is invalid, the tag clashes, a host is off
             this sheet, or ``at`` or ``face`` is given with no host.
 
-        Warns
-        -----
-        DeprecationWarning
-            If ``at`` names a face of a unit.
-
         Examples
         --------
         >>> s = fs.connect(feed.outlet, fv.inlet)
@@ -1458,9 +1444,7 @@ class Flowsheet:
         inst = self._build_instrument(
             type, number, sensing=sensing, acting_on=acting_on, near=near,
             at=at, face=face, offset=offset, angle=angle, variant=variant, **kwargs)
-        with self._unchanged_if_it_raises():
-            self.add(inst)
-            inst._deprecate_at(at, inst.face)
+        self.add(inst)
         return inst
 
     def _build_instrument(self, type: str,
@@ -1468,7 +1452,7 @@ class Flowsheet:
                           sensing: "Stream | Unit | None" = None,
                           acting_on: "Stream | Unit | None" = None,
                           near: "Stream | Unit | None" = None,
-                          at: float | str | None = None, face: str | None = None,
+                          at: float | None = None, face: str | None = None,
                           offset: float = 45.0, angle: float = 90.0,
                           variant: str = "default", **kwargs) -> "Instrument":
         """Build a balloon, anchored to its host if one is given.
@@ -1481,8 +1465,8 @@ class Flowsheet:
             Loop number, or a loop to take it from.
         sensing, acting_on, near : Stream or Unit or None, optional
             Anchor; at most one.
-        at : float, str or None, optional
-            Fraction along a stream host; a unit face here is deprecated.
+        at : float or None, optional
+            Fraction along a stream host.
         face : str or None, optional
             Face of a unit host.
         offset : float, default=45.0
@@ -1518,7 +1502,7 @@ class Flowsheet:
         inst = Instrument(type, number, variant=variant, **kwargs)
         host, relation = self._anchor(inst, sensing, acting_on, near)
         if host is not None:
-            inst._attach(host, at, face, offset, angle, relation)
+            inst.attach(host, at=at, face=face, offset=offset, angle=angle, relation=relation)
         elif at is not None or face is not None:
             stray = " or ".join(f"{key}=" for key, value in (("at", at), ("face", face))
                                 if value is not None)
@@ -1643,8 +1627,8 @@ class Flowsheet:
         relation, host = named[0]
         return host, relation
 
-    def add_balloon(self, element: "Unit", *, at: float | str | None = None,
-                    face: str | None = None, offset: float = 46.0, angle: float = 90.0,
+    def add_balloon(self, element: "Unit", *, face: str | None = None,
+                    offset: float = 46.0, angle: float = 90.0,
                     variant: str = "default", **kwargs) -> "Instrument":
         """Move a primary element's tag into a balloon drawn beside it.
 
@@ -1654,8 +1638,6 @@ class Flowsheet:
         ----------
         element : Unit
             Tagged element already on this sheet.
-        at : float, str or None, optional
-            Deprecated; use ``face``.
         face : str or None, optional
             Face of the element to hang the balloon from, as for
             :meth:`~pandid.units.Instrument.attach`.
@@ -1679,12 +1661,7 @@ class Flowsheet:
             If a ``kwargs`` size is not a number.
         ValueError
             If the element is off this sheet, has a balloon or no tag,
-            or ``at``, ``face`` or ``offset`` is invalid.
-
-        Warns
-        -----
-        DeprecationWarning
-            If ``at`` is given.
+            or ``face`` or ``offset`` is invalid.
         """
         from pandid.units import Instrument
 
@@ -1709,22 +1686,19 @@ class Flowsheet:
                 f"lettered from its loop, e.g. Fitting(loop.element('FE'))"
             )
         inst = Instrument(element.tag, variant=variant, **kwargs)
-        inst._attach(element, at, face, offset, angle, "sensing")
+        inst.attach(element, face=face, offset=offset, angle=angle)
         # Mark the element first; add() then allows the shared tag.
         inst._marks = element
-        with self._unchanged_if_it_raises():
-            self.add(inst)
-            element.balloon = inst
-            inst._deprecate_at(at, inst.face)
+        self.add(inst)
+        element.balloon = inst
         return inst
 
     def add_control_loop(
         self, variable: "str | Loop", number: str | int | None = None, *,
         measuring: "Stream | Unit", acting_on: "Port | Unit",
-        at: float | str | None = None, face: str | None = None,
+        at: float | None = None, face: str | None = None,
         offset: float | None = None, angle: float | None = None,
-        controller_at: str | None = None, controller_face: str | None = None,
-        controller_offset: float | None = None,
+        controller_face: str | None = None, controller_offset: float | None = None,
         transmitter_letters: str | None = None, controller_letters: str | None = None,
         controller_variant: str = "shared",
         measurement_kind: str = "electric", output_kind: str | None = None,
@@ -1747,14 +1721,12 @@ class Flowsheet:
             What the transmitter reads.
         acting_on : Port or Unit
             Final control element, or its signal port.
-        at : float, str or None, optional
-            Transmitter tap along a stream; a unit face here is deprecated.
+        at : float or None, optional
+            Transmitter tap along a stream.
         face : str or None, optional
             Face of a measured unit the transmitter hangs from.
         offset, angle : float or None, optional
             Transmitter standoff and branch angle.
-        controller_at : str or None, optional
-            Deprecated; use ``controller_face``.
         controller_face : str or None, optional
             Face of the transmitter the controller hangs from.
         controller_offset : float or None, optional
@@ -1780,22 +1752,10 @@ class Flowsheet:
             If ``number`` is neither text nor a whole number.
         ValueError
             If an argument is invalid or belongs to another sheet.
-
-        Warns
-        -----
-        DeprecationWarning
-            If ``at`` names a face of a unit, or ``controller_at`` is given.
         """
-        from dataclasses import replace
-
         from pandid.loops import ControlLoop, Loop
         from pandid.ports import Port
 
-        if controller_at is not None and controller_face is not None:
-            raise ValueError(
-                "controller_at= and controller_face= both name the face of the "
-                "transmitter the controller hangs from; give controller_face= alone"
-            )
         if isinstance(variable, Loop):
             if number is not None:
                 raise ValueError(
@@ -1830,8 +1790,7 @@ class Flowsheet:
         controller = self._build_instrument(
             controller_code, loop, near=transmitter,
             variant=controller_variant,
-            **_stated(face=controller_face if controller_at is None else controller_at,
-                      offset=controller_offset))
+            **_stated(face=controller_face, offset=controller_offset))
         # Restore the final element's ports too if anything raises.
         final = acting_on.owner if isinstance(acting_on, Port) else acting_on
         with self._unchanged_if_it_raises(
@@ -1854,11 +1813,6 @@ class Flowsheet:
             measurement = self.connect(
                 transmitter.sig_out, controller.sig_in, kind=measurement_kind)
             output = self.connect(controller.sig_out, acting_on, kind=output_kind)
-            transmitter._deprecate_at(at, transmitter.face)
-            if controller_at is not None:
-                replace(_CONTROLLER_AT, what=f"add_control_loop(controller_at={controller_at!r})",
-                        instead=f"controller_face={controller.face!r}",
-                        ).warn(controller, where=controller.name)
         return ControlLoop(loop, transmitter, controller, final, measurement, output)
 
     def add_valve_station(
@@ -3127,12 +3081,10 @@ class Flowsheet:
             return flaws, off
 
         tries = not self._laying_out and (router is None or type(router) is DefaultRouter)
-        # Only a default-configured router's drawing is kept as unchanged.
-        plain = tries and getattr(router, "recover_exits", True)
         last = None
         if not self._in_route:
             self._forget_unheld()
-            if (plain and self._given_then is not None and self._given() == self._given_then
+            if (tries and self._given_then is not None and self._given() == self._given_then
                     and not (self._layout_stale or self._route_stale)
                     and all(u.frame is not None for u in self.units)
                     and all(s.route is not None for s in self.streams)):
@@ -3175,7 +3127,7 @@ class Flowsheet:
                 self._put_drawing(last[0])
                 self._main = last[1]
             if not outer:
-                self._given_then = self._given() if plain else None
+                self._given_then = self._given() if tries else None
                 self._final = last is not None or (
                     self.route_converged and not _taps_off(self))
         finally:

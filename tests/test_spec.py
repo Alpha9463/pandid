@@ -2,7 +2,6 @@
 
 import json
 import sys
-import warnings
 from typing import Any
 
 import pytest
@@ -878,36 +877,6 @@ def test_a_balloons_side_is_written_as_face():
 
 
 @pytest.mark.parametrize(
-    "entry",
-    [
-        {"type": "LT", "number": 101, "sensing": "P-101", "at": "S"},
-        {"balloon_of": "FE-303", "at": "S"},
-    ],
-    ids=["instrument", "balloon"],
-)
-def test_a_side_given_as_at_still_loads_and_is_reported(entry):
-    spec = _spec(units=_WITH_ELEMENT, instruments=[entry])
-    with pytest.warns(DeprecationWarning, match="use face='S'"):
-        fs = Flowsheet.from_dict(spec)
-    inst = fs.units[-1]
-    assert (inst.at, inst.face) == (None, "S")
-    found = [i.message for i in fs.validate() if i.code == "deprecated"]
-    assert len(found) == 1 and found[0].startswith(f"{inst.name}: ")
-    assert fs.to_dict()["instruments"][0]["face"] == "S"
-
-
-def test_a_balloon_entry_refused_after_its_old_face_warns_nothing():
-    """Check that a balloon entry refused after its deprecated ``at`` side warns nothing."""
-    entry = {"balloon_of": "FE-303", "at": "S", "port_faces": {"missing": "N"}}
-    spec = _spec(units=_WITH_ELEMENT, instruments=[entry])
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        with pytest.raises(SpecError, match="missing"):
-            Flowsheet.from_dict(spec)
-    assert caught == []
-
-
-@pytest.mark.parametrize(
     "entry, match",
     [
         (
@@ -919,10 +888,18 @@ def test_a_balloon_entry_refused_after_its_old_face_warns_nothing():
             "give at= alone",
         ),
         ({"type": "FT", "number": 101, "sensing": ["F", "outlet"], "face": "S"}, "give at="),
-        ({"balloon_of": "FE-303", "at": "S", "face": "S"}, "give face= alone"),
+        ({"type": "LT", "number": 101, "sensing": "P-101", "at": "S"}, "a unit; give face="),
+        ({"balloon_of": "FE-303", "at": "S"}, "unknown key 'at'.*'face'"),
         ({"type": "LT", "number": 101, "face": "S"}, r"\['face'\] only mean something"),
     ],
-    ids=["both on a unit", "both on a line", "face on a line", "both on a balloon", "no host"],
+    ids=[
+        "both on a unit",
+        "both on a line",
+        "face on a line",
+        "at on a unit",
+        "at on a balloon",
+        "no host",
+    ],
 )
 def test_a_side_the_spec_cannot_honour_is_refused(entry, match):
     spec = _spec(units=_WITH_ELEMENT, instruments=[entry])

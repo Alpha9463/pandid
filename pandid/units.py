@@ -172,30 +172,12 @@ class _NoSuchAttribute(AttributeError):
                 f"available ports: {sorted(ports)}")
 
 
-#: Deprecation of the PLACES and LAYOUT_CONFIDENCE hints.
-_PLACEMENT_HINTS = Deprecation(
-    what="PLACES or LAYOUT_CONFIDENCE on a Unit subclass",
-    instead="unit.nozzle(port, face) or unit.pin(orientation=..., mirrored=...)",
-    removed_in="0.3.0",
-    note="layout now places a unit's peers by the faces its nozzles are drawn on",
-)
-
-
 #: Deprecation of reassigning a variant that builds the unit's ports.
 _VARIANT_REASSIGNED = Deprecation(
     what="reassigning variant on a built unit",
     instead="a new unit built with variant=",
     removed_in="0.4.0",
     note="its ports and faces are built from the variant it was given",
-)
-
-
-#: Deprecation of a vessel's default_input_face() and default_output_face().
-_DEFAULT_FACES = Deprecation(
-    what="default_input_face() or default_output_face()",
-    instead=("inputs= and outputs= to choose the faces, and input_faces and "
-             "output_faces to read them"),
-    removed_in="0.3.0",
 )
 
 
@@ -245,8 +227,6 @@ class Unit:
         Class-local variant name to registry name.
     PORT_ANCHORS : dict[str, str]
         Port name to the name the symbol anchors it under.
-    LAYOUT_CONFIDENCE, PLACES
-        Deprecated; a subclass that changes either is reported.
     ONE_NOZZLE_MANY_RUNS : bool
         Whether validation skips the check for ports drawn at one point.
     COMPOSITION : dict[str, Any]
@@ -288,10 +268,6 @@ class Unit:
     VARIANT_ALIASES: dict[str, str] = {}
 
     PORT_ANCHORS: dict[str, str] = {}
-
-    LAYOUT_CONFIDENCE: float = 1
-
-    PLACES: dict[str, "str | tuple[str, float] | None"] = {}
 
     ONE_NOZZLE_MANY_RUNS = False
 
@@ -463,8 +439,6 @@ class Unit:
         self._port_faces: dict[str, str] = {}  # port name -> face
         for spec in self._declared_ports():
             self._add_port(*spec)
-        if type(self).PLACES is not Unit.PLACES or type(self).LAYOUT_CONFIDENCE != 1:
-            _PLACEMENT_HINTS.warn(self, where=name)
 
     def _invalidate_layout(self) -> None:
         """Mark the sheet's cached geometry stale, if on a sheet."""
@@ -2880,38 +2854,6 @@ class _MultiPortVessel(_FaceFamilies):
 
             raise bandless_face(self.name, face, band[0], [*others, port_name], sym, drawn)
 
-    def default_input_face(self) -> str:
-        """Return the face an inlet uses when none is named.
-
-        Returns
-        -------
-        str
-            The artwork's inlet face.
-
-        Warns
-        -----
-        DeprecationWarning
-            Always.
-        """
-        _DEFAULT_FACES.warn(self, where=self.name)
-        return self._home_face("inlet")
-
-    def default_output_face(self) -> str:
-        """Return the face an outlet uses when none is named.
-
-        Returns
-        -------
-        str
-            The artwork's outlet face.
-
-        Warns
-        -----
-        DeprecationWarning
-            Always.
-        """
-        _DEFAULT_FACES.warn(self, where=self.name)
-        return self._home_face("outlet")
-
     def _init_connections(
         self, inputs: "int | Sequence[str]", outputs: "int | Sequence[str]"
     ) -> None:
@@ -2927,16 +2869,8 @@ class _MultiPortVessel(_FaceFamilies):
         ValueError
             If a count or face is invalid, or a face has no room.
         """
-        cls = type(self)
-        own_in = cls.default_input_face is not _MultiPortVessel.default_input_face
-        own_out = cls.default_output_face is not _MultiPortVessel.default_output_face
-        if own_in or own_out:
-            # Honour an overriding subclass until the hooks are removed.
-            _DEFAULT_FACES.warn(self, where=self.name, stacklevel=4)
-        in_home = self.default_input_face() if own_in else self._home_face("inlet")
-        out_home = self.default_output_face() if own_out else self._home_face("outlet")
-        in_faces = _block_faces(inputs, in_home, self.name, "inputs")
-        out_faces = _block_faces(outputs, out_home, self.name, "outputs")
+        in_faces = _block_faces(inputs, self._home_face("inlet"), self.name, "inputs")
+        out_faces = _block_faces(outputs, self._home_face("outlet"), self.name, "outputs")
         self._faces = {}
         self.inlets = tuple(
             self._connect(f"in_{i}", "inlet", face)
@@ -4773,15 +4707,6 @@ def _checked_taps(name: str, taps: object) -> "tuple[float, float]":
     return (low, high)
 
 
-#: Deprecation of a unit face given as ``at=``.
-_AT_FACE = Deprecation(
-    what="at='N' (a unit face)",
-    instead="face='N', or face: N in a spec",
-    removed_in="0.3.0",
-    note="at= now means only a fraction along a line",
-)
-
-
 class Instrument(Unit):
     """ISA-5.1 instrument balloon: function letters over a loop number.
 
@@ -5170,7 +5095,7 @@ class Instrument(Unit):
         self,
         on: "Stream | Unit",
         *,
-        at: float | str | None = None,
+        at: float | None = None,
         face: str | None = None,
         offset: float = 45.0,
         angle: float = 90.0,
@@ -5185,11 +5110,10 @@ class Instrument(Unit):
         ----------
         on : Stream or Unit
             Host line or equipment.
-        at : float or str, optional
+        at : float, optional
             Fraction from 0 to 1 inclusive along a stream; default 0.5,
             which :meth:`~pandid.Flowsheet.route` moves off a valve or
-            other unit there. A unit face given here is deprecated; use
-            ``face``.
+            other unit there.
         face : str, optional
             Face of a unit, ``"N"``, ``"S"``, ``"E"`` or ``"W"``, or
             ``"top"``, ``"bottom"``, ``"left"`` or ``"right"``; default
@@ -5221,52 +5145,6 @@ class Instrument(Unit):
             or do not suit the host, ``offset`` is negative,
             ``relation`` is unknown, or the balloon's ``taps`` cannot be
             drawn on ``on``.
-
-        Warns
-        -----
-        DeprecationWarning
-            If ``at`` names a face of a unit.
-        """
-        self._attach(on, at, face, offset, angle, relation, warn=True)
-        return self
-
-    def _deprecate_at(self, at: object, face: str | None, stacklevel: int = 4) -> None:
-        """Warn that ``at`` named the unit face ``face``, if it did.
-
-        Parameters
-        ----------
-        at : object
-            The ``at`` this balloon is attached with.
-        face : str or None
-            The face that ``at`` resolved to.
-        stacklevel : int, default=4
-            Warning stack level; 4 names the caller of this method's caller.
-        """
-        from dataclasses import replace
-
-        if isinstance(at, str):
-            replace(_AT_FACE, what=f"at={at!r} (a unit face)",
-                    instead=f"face={face!r}, or face: {face} in a spec",
-                    ).warn(self, where=self.name, stacklevel=stacklevel)
-
-    def _attach(self, on: "Stream | Unit", at: float | str | None, face: str | None,
-                offset: float, angle: float, relation: str, warn: bool = False) -> None:
-        """Anchor this balloon as :meth:`attach` does.
-
-        Parameters
-        ----------
-        on, at, face, offset, angle, relation
-            As for :meth:`attach`.
-        warn : bool, default=False
-            Warn the caller of :meth:`attach` for a face given as ``at``,
-            after every check and before any field changes.
-
-        Raises
-        ------
-        TypeError
-            If ``on`` is not a Stream or Unit.
-        ValueError
-            If an argument is refused, as for :meth:`attach`.
         """
         from pandid.streams import Stream
 
@@ -5283,7 +5161,6 @@ class Instrument(Unit):
                 f"unit; {on.name} is a {'line' if stream else 'unit'}, so give "
                 f"{'at' if stream else 'face'}= alone"
             )
-        old = not stream and isinstance(at, str)
         fraction: float | None = None
         side: str | None = None
         if stream:
@@ -5301,12 +5178,12 @@ class Instrument(Unit):
             if not 0.0 <= fraction <= 1.0:
                 raise ValueError(f"{self.name}: at= must be within 0..1, got {at!r}")
         else:
-            if at is not None and not old:
+            if at is not None:
                 raise ValueError(
                     f"{self.name}: at= is a fraction along a line, and {on.name} is a "
                     f"unit; give face= 'N', 'S', 'E' or 'W'"
                 )
-            named = at if old else ("E" if face is None else face)
+            named = "E" if face is None else face
             side = (_FACE_OF_SIDE.get(named.strip().lower(), named.strip().upper())
                     if isinstance(named, str) else None)
             if side not in ("N", "S", "E", "W"):
@@ -5324,18 +5201,17 @@ class Instrument(Unit):
                 f"{', '.join(repr(r) for r in RELATIONS)}, got {relation!r}"
             )
         if self.taps is not None:
-            _check_taps_on(self, on, side if face is not None or old else None, relation)
-        if warn:
-            self._deprecate_at(at, side, stacklevel=5)
+            _check_taps_on(self, on, side if face is not None else None, relation)
         self.host = on
         self.at = fraction
         self._at_stated = stream and at is not None
         self.face = side
-        self._face_stated = face is not None or old
+        self._face_stated = face is not None
         self.offset = offset
         self.angle = angle
         self.relation = relation
         self._invalidate_layout()
+        return self
 
 
 def _check_taps_on(inst: Instrument, on: "Stream | Unit", face: str | None,

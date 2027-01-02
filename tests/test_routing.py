@@ -28,17 +28,16 @@ from pandid.routing.visibility import TAG_CLEAR, Rect, VisibilityGraph, clear_ga
 #: graph; whether the line is drawn as a fallback; and whether that runs
 #: through the blocker.
 _BLOCKED_NOZZLES = {
-    "reachable-lane": ((44, 44, "bottom"), (83, 78), True, True, False, False),
-    "no-recovery": ((44, 44, "bottom"), (83, 78), False, True, True, False),
-    "sealed-nozzle": ((44, 44, "bottom"), (60, 78), True, True, True, True),
-    "blocked-stub": ((12, 40, "center"), (68, 80), True, False, True, False),
+    "reachable-lane": ((44, 44, "bottom"), (83, 78), True, False, False),
+    "sealed-nozzle": ((44, 44, "bottom"), (60, 78), True, True, True),
+    "blocked-stub": ((12, 40, "center"), (68, 80), False, True, False),
 }
 
 
 @pytest.mark.parametrize("case", list(_BLOCKED_NOZZLES))
 def test_a_blocked_nozzle_escapes_by_a_reachable_lane_or_reports_its_fallback(case: str) -> None:
     """Check that a blocked nozzle stub routes clear, or falls back round the blocker or reported."""
-    (width, height, side), corner, recover, hidden, fallback, through = _BLOCKED_NOZZLES[case]
+    (width, height, side), corner, hidden, fallback, through = _BLOCKED_NOZZLES[case]
     fs = Flowsheet(case)
     feed = fs.add(Feed("F")).pin(x=60, y=100)
     product = fs.add(Product("P")).pin(x=400, y=100)
@@ -49,9 +48,7 @@ def test_a_blocked_nozzle_escapes_by_a_reachable_lane_or_reports_its_fallback(ca
     graph = VisibilityGraph(fs)
     assert (graph.port_projs[("F", "outlet")] not in graph.nodes) is hidden
 
-    with pytest.warns(DeprecationWarning, match="recover_exits"):
-        router = DefaultRouter(recover_exits=recover)
-    fs.route(router)
+    fs.route()
 
     assert stream.route is not None and stream.route.used_fallback is fallback
     assert feed.frame is not None and product.frame is not None and blocker.frame is not None
@@ -61,32 +58,6 @@ def test_a_blocked_nozzle_escapes_by_a_reachable_lane_or_reports_its_fallback(ca
         corner,
     ]
     assert any(issue.code == "route-crosses-unit" for issue in fs.validate()) is through
-
-
-def test_passing_recover_exits_is_deprecated(same_file: Callable[[str], str]) -> None:
-    """Check that ``recover_exits=`` warns at the caller's line and is still kept."""
-    with pytest.warns(DeprecationWarning, match="recover_exits") as caught:
-        router = DefaultRouter(recover_exits=False)
-    assert [same_file(w.filename) for w in caught] == [same_file(__file__)]
-    assert router.recover_exits is False
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", DeprecationWarning)
-        assert DefaultRouter().recover_exits is True
-
-
-def test_the_router_protocol_is_deprecated(same_file: Callable[[str], str]) -> None:
-    """Check that ``routing.Router`` warns at the caller's line and still gives the protocol."""
-    import pandid.routing as routing
-
-    with pytest.warns(DeprecationWarning, match=r"pandid\.routing\.Router") as imported:
-        from pandid.routing import Router
-    with pytest.warns(DeprecationWarning, match=r"pandid\.routing\.Router") as read:
-        assert routing.Router is Router
-    assert len(read) == 1
-    assert {same_file(w.filename) for w in [*imported, *read]} == {same_file(__file__)}
-    assert "route" in vars(Router)
-    with pytest.raises(AttributeError, match="no attribute 'Rooter'"):
-        getattr(routing, "Rooter")
 
 
 def test_rect_intersection():
@@ -1147,20 +1118,3 @@ def test_a_stream_whose_separated_route_crosses_unpriced_lines_is_routed_clear()
     feeds = {s.dest.name: stream_polyline(s) for s in fs.streams if s.dest.owner.name == "S-103"}
     # Separation swaps the two feeds' risers into S-103, crossing them twice.
     assert crossing_count([feeds["feed_1"], feeds["feed_2"]]) == 0
-
-
-def test_a_default_route_after_one_without_exit_recovery_routes_again() -> None:
-    """Check that the default router redraws a sheet last routed with recover_exits=False."""
-    fs = Flowsheet("blocked exit")
-    feed = fs.add(Feed("F")).pin(x=60, y=100)
-    product = fs.add(Product("P")).pin(x=400, y=100)
-    fs.add(Pump("Blocker", width=44, height=44, label_pos="bottom")).pin(x=83, y=78)
-    line = fs.connect(feed.outlet, product.inlet)
-    with pytest.warns(DeprecationWarning, match="recover_exits"):
-        router = DefaultRouter(recover_exits=False)
-    fs.route(router)
-    assert line.route is not None and line.route.used_fallback
-
-    fs.route(DefaultRouter())
-
-    assert line.route is not None and not line.route.used_fallback

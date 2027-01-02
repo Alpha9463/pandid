@@ -13,7 +13,6 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from pandid._checks import check_real
-from pandid.deprecation import Deprecation
 from pandid.geometry import Route
 
 if TYPE_CHECKING:
@@ -22,13 +21,6 @@ if TYPE_CHECKING:
 
 #: Line-number components, in conventional order.
 LINE_NUMBER_FIELDS = ("size", "schedule", "service", "sequence", "spec", "insulation")
-
-#: Deprecation of Stream.line_components().
-_LINE_COMPONENTS = Deprecation(
-    what="Stream.line_components()",
-    instead="the stream's size, schedule, service, sequence, spec and insulation",
-    removed_in="0.3.0",
-)
 
 #: Kinds that carry process fluid or duty.
 PROCESS_KINDS = frozenset({"material", "energy"})
@@ -392,23 +384,6 @@ class Stream:
 
         return (isinstance(self.source.owner, _Boundary)
                 or isinstance(self.dest.owner, _Boundary))
-
-    def line_components(self) -> dict[str, str]:
-        """Return the line-number fields as text, empty where unset.
-
-        Returns
-        -------
-        dict[str, str]
-            Value per field in :data:`LINE_NUMBER_FIELDS`.
-
-        Warns
-        -----
-        DeprecationWarning
-            Always.
-        """
-        _LINE_COMPONENTS.warn(self)
-        return {f: "" if getattr(self, f) is None else str(getattr(self, f))
-                for f in LINE_NUMBER_FIELDS}
 
     def mark(self, kind: str, at: float, *, before: str | None = None,
              after: str | None = None, number: str | None = None) -> LineMarker:
