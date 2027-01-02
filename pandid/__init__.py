@@ -7,11 +7,15 @@ Before you start:
    stream.properties = {"Flow (kg/h)": ...};
    render(show_stream_table=True) tabulates them.
 2. Check in this order: render, then fs.validate(), then look. render()
-   raises ValueError when it finds an error; before a render,
-   fs.validate() misses findings that need the drawing and uses PFD
-   rules. Act on every finding, warnings too, then open the drawing and
-   look for lines through units, crowded labels and balloons on the wrong
-   line. Repeat until fs.validate() returns [] and the drawing reads right.
+   raises ValueError when it finds an error. fs.validate() uses the rules
+   of the last render, a PFD's before any. Until you render, and again
+   after each edit, it misses findings only a render makes, such as a
+   label over a balloon. What a draw.io file cannot draw,
+   drawio-approximated, is only in fs.warnings. Act on every finding,
+   warnings too, then open the drawing and look for lines through units,
+   crowded labels and balloons on the wrong line. Render again after each
+   round of edits, and repeat until fs.validate() returns [] and the
+   drawing reads right.
 
 Model: a Flowsheet holds units (equipment, valves, instruments, and the
 Feed and Product flags where lines enter and leave the sheet); import

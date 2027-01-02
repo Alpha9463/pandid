@@ -190,17 +190,23 @@ def _draw(args: argparse.Namespace) -> int:
         f"wrote {out}  ({sheet}{_plural(len(fs.units), 'unit')}, "
         f"{_plural(len(fs.streams), 'stream')})"
     )
-    if fs.warnings:
+    # validate does not export to draw.io, so print what only the export finds.
+    exported = {issue for issue in fs.warnings if issue.code.startswith("drawio-")}
+    for message in sorted(issue.message for issue in exported):
+        _note(f"warning: {message}")
+    found = [issue for issue in fs.validate() if issue not in exported]
+    if found:
         # Point to the validate command for the same drawing.
         sheet = f" --diagram '{args.diagram}'" if args.diagram != "pfd" else ""
         table = " --stream-table" if args.stream_table else ""
-        _note(f"{_plural(len(fs.warnings), 'warning')}; "
+        table += " sheet" if args.stream_table == TABLE_SHEET else ""
+        _note(f"{_plural(len(found), 'warning')}; "
               f"see: pandid validate{sheet} {args.spec}{table}")
     return EXIT_OK
 
 
 def _validate(args: argparse.Namespace) -> int:
-    """Lay out and route a spec, then print its validation findings.
+    """Draw a spec without writing it, then print its validation findings.
 
     Parameters
     ----------
@@ -221,14 +227,24 @@ def _validate(args: argparse.Namespace) -> int:
     ImportError
         If PyYAML is needed and not installed.
     ValueError
-        If the spec is invalid or layout or routing refuses it.
+        If the spec is invalid or layout, routing or the render refuses it.
     """
     fs = _load(args.spec)
     # The geometric checks measure the routed frames.
     fs.route()
     issues = fs.validate(diagram=args.diagram, show_stream_table=args.stream_table)
+    refusal = None
+    if not any(issue.severity == "error" for issue in issues):
+        # Draw the sheet for the findings a render makes.
+        try:
+            fs.to_svg(diagram=args.diagram, show_stream_table=args.stream_table, check=False)
+        except ValueError as error:
+            refusal = error
+        issues = fs.validate(diagram=args.diagram, show_stream_table=args.stream_table)
     for issue in issues:
         print(f"{issue.severity}: {issue.code}: {issue.message}")
+    if refusal is not None:
+        raise refusal
     errors = sum(1 for issue in issues if issue.severity == "error")
     warnings = len(issues) - errors
     if not issues:
@@ -411,7 +427,7 @@ def _build_parser() -> argparse.ArgumentParser:
     draw.set_defaults(run=_draw)
 
     validate = commands.add_parser(
-        "validate", help="report what the engine thinks of a spec, without drawing it"
+        "validate", help="report what the engine thinks of a spec, without writing a drawing"
     )
     validate.add_argument(
         "spec", type=Path, metavar="SPEC", help="the spec file (.yaml, .yml, .json)"

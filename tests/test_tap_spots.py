@@ -277,8 +277,8 @@ def test_a_tap_along_a_line_is_reported_with_a_face_that_clears_it() -> None:
     (found,) = _taps(fs)
     assert found.code == "tap-along-line"
     assert found.message == (
-        "ZT-1's tap line is drawn along stream S1, so it reads as tapping that line. "
-        "HV-1's N face has room: call .attach(<the HV-1 unit>, face='N') on ZT-1"
+        "ZT-1's tap line is drawn along stream S1 (Feed.outlet to HV-1.inlet), so it reads as "
+        "tapping that line. HV-1's N face has room: call .attach(<the HV-1 unit>, face='N') on ZT-1"
     )
     zt.attach(valve, face="N")
     fs.route()

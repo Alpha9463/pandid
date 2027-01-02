@@ -112,6 +112,25 @@ def _names(stream: "Stream | None") -> str:
     return f"{name}: " if name else ""
 
 
+def line_name(stream: "Stream") -> str:
+    """Return a line's name and its two nozzles, as findings name it.
+
+    Parameters
+    ----------
+    stream : Stream
+        Line to name.
+
+    Returns
+    -------
+    str
+        ``"S2 (TK-1.outlet to FV-1.inlet)"``, with the kind in place of
+        a missing name.
+    """
+    source, dest = stream.source, stream.dest
+    return (f"{stream.name or stream.kind} ({source.owner.name}.{source.name} to "
+            f"{dest.owner.name}.{dest.name})")
+
+
 def check_color(value: str, stream: "Stream | None" = None) -> None:
     """Raise ``ValueError`` unless ``value`` is shaped like a colour.
 

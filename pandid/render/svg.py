@@ -23,12 +23,13 @@ from pandid.render.symbols import (ARROWHEAD, _CAP_BELOW, _CAP_HEIGHT, _STROKE,
                                    wears_arrowhead)
 from pandid.render.weights import LineWeight, M
 from pandid.route_geometry import stream_polyline
-from pandid.streams import PROCESS_KINDS, SIGNAL_KINDS as _SIGNAL_KINDS
-from pandid.validate import Issue
+from pandid.streams import PROCESS_KINDS, SIGNAL_KINDS as _SIGNAL_KINDS, line_name
+from pandid.validate import Issue, _move_cure, _redraw_cure
 
 if TYPE_CHECKING:
     from pandid.document import TitleBlock
     from pandid.flowsheet import Flowsheet
+    from pandid.streams import Stream
 
 # A symbol's own lettering, such as the "M" in a motor operator.
 _SYMBOL_TEXT = re.compile(
@@ -223,6 +224,8 @@ class _Ink(NamedTuple):
         ``"pipe"``, ``"tap"`` or ``"hop"``.
     line : str
         Stream number of the run, or ``""`` for an impulse line.
+    said : str
+        The line as findings name it.
     """
     x0: float
     y0: float
@@ -232,6 +235,7 @@ class _Ink(NamedTuple):
     at: float
     kind: str
     line: str
+    said: str
 
     @property
     def box(self) -> "tuple[float, float, float, float]":
@@ -904,7 +908,7 @@ def _ink(fs, direction: str) -> "list[_Ink]":
 
     out: list[_Ink] = []
 
-    def add(a, b, pad: float, kind: str, line: str = "") -> None:
+    def add(a, b, pad: float, kind: str, said: str, line: str = "") -> None:
         """Append the padded rectangle of segment ``a``-``b``.
 
         Parameters
@@ -915,6 +919,8 @@ def _ink(fs, direction: str) -> "list[_Ink]":
             Padding each side.
         kind : str
             ``"pipe"`` or ``"tap"``.
+        said : str
+            The line as findings name it.
         line : str, default=""
             Stream number of the run.
         """
@@ -923,24 +929,25 @@ def _ink(fs, direction: str) -> "list[_Ink]":
             return
         axis, at = ("v", (ax + bx) / 2) if abs(ax - bx) < abs(ay - by) else ("h", (ay + by) / 2)
         out.append(_Ink(min(ax, bx) - pad, min(ay, by) - pad,
-                        max(ax, bx) + pad, max(ay, by) + pad, axis, at, kind, line))
+                        max(ax, bx) + pad, max(ay, by) + pad, axis, at, kind, line, said))
 
     for s in fs.streams:
         pad = _ink_pad(_stream_rung(s.kind in _SIGNAL_KINDS))
-        points = stream_path(s)
+        points, said = stream_path(s), line_name(s)
         for a, b in zip(points, points[1:]):
-            add(a, b, pad, "pipe", s.name or "")
+            add(a, b, pad, "pipe", said, s.name or "")
     for u, tap, centre in tap_lines(fs):
         route = tap_route(u, tap, centre)
         for a, b in zip(route, route[1:]):
-            add(a, b, _ink_pad(LineWeight.DETAIL), "tap")
+            add(a, b, _ink_pad(LineWeight.DETAIL), "tap", f"{u.name}'s tap line")
     # A hop belongs to the run that draws it.
     for hop in stream_hops(fs, direction):
         run = fs.streams[hop.stream]
         pad = _ink_pad(_stream_rung(run.kind in _SIGNAL_KINDS))
         x0, y0, x1, y1 = hop_box(hop, pad)
         out.append(_Ink(x0, y0, x1, y1, "v" if hop.vertical else "h",
-                        hop.x if hop.vertical else hop.y, "hop", hop.line))
+                        hop.x if hop.vertical else hop.y, "hop", hop.line,
+                        line_name(run)))
     return out
 
 
@@ -1214,18 +1221,14 @@ def _crossing_issues(fs, jump_direction: str = "vertical",
     issues = []
     for marked, crossed, x, y in unmarked_crossings(fs, jump_direction,
                                                     crossing_style):
-        a = marked.name or marked.kind
-        b = crossed.name or crossed.kind
         issues.append(Issue(
             "warning", CROSSING_UNMARKED,
-            f"{a} crosses {b} at ({x:g}, {y:g}) and the crossing is drawn "
-            f"bare: {a} has under {HOP_R:g}px of itself either side of the "
-            f"point, which is what the {mark} marking a crossing needs to sit "
-            f"on. Every other crossing on this sheet carries that mark, so a "
-            f"reader may take this one for a junction. Pin one of the two "
-            f"runs with via() to move the crossing clear of the corner, or "
-            f"draw the sheet with crossing_style='plain' so every crossing "
-            f"on it reads the same way"))
+            f"{line_name(marked)} crosses {line_name(crossed)} at ({x:g}, {y:g}) "
+            f"without the {mark} other crossings have, so it may read as a "
+            f"junction: {marked.name or marked.kind} has under {HOP_R:g}px of straight "
+            f"line beside it. "
+            f"{_redraw_cure('so that they cross elsewhere', marked, crossed)}, or "
+            f"render with crossing_style='plain' to draw every crossing alike"))
     return issues
 
 
@@ -1623,6 +1626,8 @@ class StreamNumber(NamedTuple):
         Opaque plate under the string, or ``None`` for no plate.
     crossed : tuple[str, ...]
         Runs the number is written across, if any.
+    stream : Stream
+        Segment the number is written on.
     """
     name: str
     color: str
@@ -1634,6 +1639,7 @@ class StreamNumber(NamedTuple):
     leader: "tuple | None"
     words: "tuple | None"
     crossed: "tuple[str, ...]"
+    stream: "Stream"
 
 
 def stream_numbers(fs, placed: list, joints: "str | None",
@@ -1702,16 +1708,16 @@ def stream_numbers(fs, placed: list, joints: "str | None",
             _near_segment((m.x, m.y), (mx1, my1), (mx2, my2))
             for m in flange_marks(carrier, carrier_points, resolve_connections(carrier, joints))
         ) else 0.0
-        label_items.append((longest_seg, s.name, s.color or "black", keep))
+        label_items.append((longest_seg, s.name, s.color or "black", keep, carrier))
 
     # Enclosures are one size per sheet, fitted to the longest label.
     shape = enclosure_shape(fs)
     widest = max((F.text_width(name, NUMBER_TYPE) + _HALO_PAD
-                  for _s, name, _c, _k in label_items), default=0.0)
+                  for _s, name, *_ in label_items), default=0.0)
     uniform = enclosure_box(shape, widest, _HALO_DEEP)
 
     out: list[StreamNumber] = []
-    for seg, name, color, keep in label_items:
+    for seg, name, color, keep, carrier in label_items:
         (sx1, sy1), (sx2, sy2) = seg
         # The words' size, and the reserved size.
         tw, th = F.text_width(name, NUMBER_TYPE) + _HALO_PAD, _HALO_DEEP
@@ -1788,15 +1794,14 @@ def stream_numbers(fs, placed: list, joints: "str | None",
                  (tx - lw / 2, ty - lh / 2, tx + lw / 2, ty + lh / 2))
         words = None if damage[0] else paper
         crossed = () if words is not None else tuple(sorted(
-            {line.line or "an instrument connection" for line in foreign
-             if boxes_overlap(paper, line.box)}))
+            {line.said for line in foreign if boxes_overlap(paper, line.box)}))
         placed.append(halo)
         if leader is not None:
             (ax0, ay0), (ax1, ay1) = leader
             placed.append((min(ax0, ax1), min(ay0, ay1),
                            max(ax0, ax1), max(ay0, ay1)))
         out.append(StreamNumber(name, color, seg, tx, ty, turned, halo,
-                                leader, words, crossed))
+                                leader, words, crossed, carrier))
     return out
 
 
@@ -1940,53 +1945,60 @@ def label_findings(fs, shape: str, numbers: "list[StreamNumber]",
     """
     from pandid.portgeom import unit_box
 
+    def room(stream) -> str:
+        """Return advice that gives a line's number a clear place.
+
+        Parameters
+        ----------
+        stream : Stream
+            Line the number is on.
+
+        Returns
+        -------
+        str
+            Sentence without its full stop.
+        """
+        by_hand = "" if stream._logical_segments else ", or drawing it elsewhere with via()"
+        return ("Give the line a longer clear run, by moving the units along it apart "
+                f"with pin(){by_hand}")
+
     out: list[Issue] = []
     for number in numbers:
         if number.crossed:
             out.append(Issue(
                 "warning", "label-over-line",
-                f"{number.name}'s number is written across "
-                f"{', '.join(number.crossed)}. Nowhere along its run could "
-                f"the plate the number is written on go without painting out "
-                f"a line that is not {number.name}, so no plate is drawn and "
-                f"the crossing run is drawn through the number instead of "
-                f"being rubbed out under it. Space the sheet, or route "
-                f"{number.name} clear with via()"))
+                f"{line_name(number.stream)}'s number is written across "
+                f"{', '.join(number.crossed)}: no spot beside the line's longest run is "
+                f"clear of other lines. {room(number.stream)}"))
     if shape == "none":
         return out
     ink = _ink(fs, direction)
     for i, number in enumerate(numbers):
+        cure = (f"{room(number.stream)}, or draw every number without a {shape}: "
+                f"fs.stream_labels.enclosure = 'none'")
         units = sorted({u.name for u in fs.units if u.frame is not None
                         and _shape_hits(shape, number.box, unit_box(u, u.frame))})
-        lines = sorted({line.line or "an instrument connection" for line in ink
+        lines = sorted({line.said for line in ink
                         if line.line != number.name
                         and _shape_hits(shape, number.box, line.box)})
         if units:
             out.append(Issue(
                 "warning", "enclosure-over-unit",
-                f"{number.name}'s {shape} is drawn over {', '.join(units)}. An "
-                f"enclosed label stays on its run, so the shape goes where the "
-                f"line goes; space the sheet to clear it, or set "
-                f"fs.stream_labels.enclosure = 'circle', which is the tightest "
-                f"of the three on a long label"))
+                f"{line_name(number.stream)}'s {shape} is drawn over "
+                f"{', '.join(units)}. {cure}"))
         if lines:
             out.append(Issue(
                 "warning", "enclosure-over-line",
-                f"{number.name}'s {shape} is drawn over {', '.join(lines)}, so "
-                f"more than one run passes through one shape. Every line is "
-                f"still drawn -- the shape is an outline and fills nothing -- "
-                f"but the reader has to tell them apart. Space the sheet, or "
-                f"route {number.name} clear with via()"))
+                f"{line_name(number.stream)}'s {shape} is drawn over "
+                f"{', '.join(lines)}. {cure}"))
         # Earlier labels only, so each pair is reported once.
-        pairs = sorted({other.name for other in numbers[:i]
+        pairs = sorted({line_name(other.stream) for other in numbers[:i]
                         if _shapes_meet(shape, number.box, other.box)})
         if pairs:
             out.append(Issue(
                 "warning", "enclosure-over-label",
-                f"{number.name}'s {shape} crosses {', '.join(pairs)}'s. Two "
-                f"outlines over one another read as a shape that is neither; "
-                f"both labels are on their own runs and neither may leave, so "
-                f"space the runs apart"))
+                f"{line_name(number.stream)}'s {shape} crosses "
+                f"{', '.join(pairs)}'s. {cure}"))
     return out
 
 
@@ -2595,8 +2607,7 @@ def label_over_balloon(fs, labels) -> "list[Issue]":
             if _shape_hits(shape, unit_box(u, u.frame), box):
                 out.append(Issue(
                     "warning", "label-over-balloon",
-                    f"{text!r} is written over the balloon {u.tag}. Move {u.tag} clear, "
-                    f"with a larger offset= if it is attached"))
+                    f"{text!r} is written over the balloon {u.name}. {_move_cure(u)}"))
     return out
 
 
@@ -3815,10 +3826,10 @@ def fit_issue(field: str, text: str, drawn: str,
     if drawn != text:
         return Issue("warning", "text-truncated",
                      f"{field} was truncated to fit its cell: "
-                     f"{text!r} {span}, drawn as {drawn!r}")
+                     f"{text!r} {span}, drawn as {drawn!r}. Shorten it")
     return Issue("warning", "text-overruns-cell",
                  f"{field} is wider than the cell it is drawn in: "
-                 f"{text!r} {span}")
+                 f"{text!r} {span}. Shorten it")
 
 
 def _too_small(sheet: _Sheet, need_w: float, need_h: float,

@@ -44,7 +44,7 @@ text.
 | `layout()` / `route()` | Resolve equipment coordinates and stream paths. `render()` calls both. |
 | `render(path, **options)` | Write SVG, draw.io, PDF or PNG according to the extension. |
 | `to_svg(**options)` / `show(**options)` | Return SVG text or open a browser preview. |
-| `validate(*, diagram=None, show_stream_table=None)` | Return `list[Issue]`; errors and warnings have a severity, code and message. |
+| `validate(*, diagram=None, show_stream_table=None)` | Return `list[Issue]`, with the last render's findings; see [Validation](#validation). |
 | `to_dict()` / `from_dict(spec)` | Serialize intent and the drawn layout, or build an equivalent sheet. |
 | `from_json(path)` / `from_yaml(path)` | Read a spec file; YAML needs `pandid[yaml]`. |
 | `line_list()` / `equipment_list()` / `instrument_index()` | Return a schedule as rows; see [Schedules](#schedules). |
@@ -210,7 +210,7 @@ only the coordinates or nozzles that need manual control.
 
 | Call | Effect |
 |---|---|
-| `unit.pin(x=..., y=...)` | Fix either or both coordinates. `col=` puts the unit in a flow column, counted west to east; `row=` orders units down their column. |
+| `unit.pin(x=..., y=...)` | Fix either or both coordinates. `col=` puts the unit in a flow column, counted west to east; `row=` orders the units pinned by it, 0 the top: with `col=`, down that column only; with no `col=`, down the whole sheet, so `pin(row=0)` is drawn above `pin(row=1)` in another column. Pin every unit whose order matters; `validate()` reports a row the drawing does not keep as `pin-not-honored`. |
 | `unit.pin(port="feed", x=..., y=...)` | Place a specified port at a coordinate. |
 | `unit.pin(orientation=..., mirrored=...)` | Turn or mirror the symbol. |
 | `unit.nozzle("feed", "W")` | Require a port on a compass face. |
@@ -553,7 +553,24 @@ Errors include unit overlap, invalid pins and coincident ports. Warnings include
 routes through unrelated units, large detours, crowded nozzles and undrawn
 labels. `fs.render(..., check=True)` raises on errors; warnings from the last
 render are in `fs.warnings`. The `diagram` argument selects the drawing
-conventions used by validation.
+conventions used by validation, those of the last render by default.
+
+Some findings only a render makes, such as `label-over-balloon`,
+`label-over-line` and text that does not fit its cell. `fs.validate()` draws
+nothing itself:
+
+| When | Findings of a render it includes |
+|---|---|
+| Before any render | None. |
+| After a render | Those of the last SVG, PDF or PNG and of the last draw.io file, of the diagram and of its table sheet, each once. |
+| With `diagram=`, or after rendering another type | Those of the renders of that type only; none if it was not rendered. |
+| After an edit, or a layout that moves anything | None, until the next render. |
+
+What the draw.io format cannot draw, `drawio-approximated`, is a limit of the
+export that no edit to the sheet clears, so it is only in `fs.warnings`.
+
+So render again after each edit, then call `fs.validate()`. A finding names a
+line by its name and its two nozzles, as `S2 (TK-1.outlet to FV-1.inlet)`.
 
 ### A set of sheets
 
@@ -635,7 +652,9 @@ pandid symbols [--kind KIND]
 ```
 
 `SPEC` is JSON or YAML; YAML needs `pandid[yaml]`. `draw` defaults to an SVG
-beside the spec. `validate` prints findings; `symbols` lists registered
+beside the spec. `validate` draws the sheet without writing it and prints
+findings, those of the render included, or the refusal if `draw` would refuse
+it; `symbols` lists registered
 variants. Exit codes: `0` success, `1` rejected sheet, `2` invalid command,
 `3` missing optional extra.
 

@@ -153,6 +153,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `validate()` includes what the last render of that diagram type found, such as
+  `label-over-balloon`, until the sheet is edited or laid out again, and
+  `pandid validate` draws the sheet to report the same.
+- Findings name a line by its nozzles too, as `S2 (TK-1.outlet to FV-1.inlet)`,
+  and more of them say which call clears them.
 - `Blower()` draws the ISO 10628-2 fan instead of a compressor.
 - `Fitting(variant="orifice")`, the restriction orifice, draws the ISO 10628-2
   orifice plate, the same drawing as `FlowElement(variant="orifice")`.
@@ -201,6 +206,8 @@ These are removed in 0.4.0.
 - A sheet is folded into bands only where it is too wide once drawn; one that
   fits after its empty bands are closed, and prints no more than about a tenth
   smaller, is drawn in one band.
+- `validate()` reports a `row=` pin the drawing does not keep as
+  `pin-not-honored`, naming the pins that put the unit in its row.
 - Pinning a unit's `y` where it is already drawn, in a fresh script, leaves every
   other unit where it was. Pinning it elsewhere moves the others only as far as
   they need, and keeps them on the sheet while there is room.

@@ -327,10 +327,9 @@ def test_a_stack_holds_where_unstacking_would_cross_lines(col: int | None) -> No
     assert c.frame is not None and d.frame is not None
     assert a.frame.cy < b.frame.cy < c.frame.cy
     found = [i for i in fs.validate() if i.code == "pin-not-honored"]
+    assert found
     if col is None:
-        assert b.frame.cy < d.frame.cy and not found
-    else:
-        assert found
+        assert b.frame.cy < d.frame.cy
 
 
 def test_a_stack_holds_where_unstacking_would_draw_lines_through_units() -> None:
