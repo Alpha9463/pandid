@@ -385,6 +385,24 @@ def _flaws(fs: "Flowsheet", full: bool = False) -> "Counter[str]":
         annotation, so a drawing that draws anything new over one grows
         a count.
     """
+    return fs._once(f"flaws, full={full}", lambda: _count_flaws(fs, full))
+
+
+def _count_flaws(fs: "Flowsheet", full: bool) -> "Counter[str]":
+    """Count what :func:`_flaws` returns.
+
+    Parameters
+    ----------
+    fs : Flowsheet
+        Routed sheet.
+    full : bool
+        Count shared runs per straight run rather than per segment.
+
+    Returns
+    -------
+    Counter[str]
+        The counts.
+    """
     from collections import Counter
 
     from pandid.layout.attach import stream_path

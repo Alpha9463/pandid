@@ -751,6 +751,10 @@ class Flowsheet:
         # Offset past loop_number_start of add_loop()'s next number.
         self._loops_allocated = 0
         self.valve_station_tag_scheme = valve_station_tag_scheme
+        # What _once() and _run_router() computed during the outermost
+        # route() or layout() running, by the drawing it was computed from;
+        # None between calls.
+        self._seen: dict | None = None
         self.auto_faces = auto_faces
         self.units: list = []
         self._station_assemblies: list = []
@@ -924,6 +928,135 @@ class Flowsheet:
         """Mark the cached layout and routes stale."""
         self._layout_stale = True
         self._route_stale = True
+        if self._seen:
+            self._seen.clear()
+
+    @contextmanager
+    def _remembering(self, router=None, engine=None):
+        """Keep what :meth:`_once` and :meth:`_run_router` compute until
+        the outermost such block ends.
+
+        Nothing is kept with a router or layout engine other than the
+        default.
+
+        Parameters
+        ----------
+        router : object or None, optional
+            Router the block routes with; ``None`` is the default.
+        engine : object or None, optional
+            Engine the block lays out with; ``None`` is the default.
+
+        Yields
+        ------
+        None
+            Control to the block.
+        """
+        from pandid.layout import ConstraintLayoutEngine
+        from pandid.routing import DefaultRouter
+
+        outer = self._seen
+        ours = ((router is None or type(router) is DefaultRouter)
+                and (engine is None or type(engine) is ConstraintLayoutEngine))
+        if outer is None or not ours:
+            self._seen = {} if ours else None
+        try:
+            yield
+        finally:
+            self._seen = outer
+
+    def _drawn_from(self, routes: bool) -> str:
+        """Return all of the drawing that route() and layout() change and
+        the router, :func:`~pandid.layout.control._flaws` and
+        :meth:`_judged` read, as text to compare.
+
+        Parameters
+        ----------
+        routes : bool
+            Whether to include the automatic routes.
+
+        Returns
+        -------
+        str
+            ``repr()`` of each unit's frame, tap, pin and header face, each
+            line's route and the switches read with them.
+        """
+        return repr((
+            [(u.frame, getattr(u, "tap", None), u._pin, u._pin_ports,
+              getattr(u, "_stock_face", None), getattr(u, "_fit_pitch", None))
+             for u in self.units],
+            [(s.is_recycle, s.route if routes or (s.route and s.route.manual) else None)
+             for s in self.streams],
+            self._free_faces, self._clear_taps, self._axial_taps, self._spots,
+            self.route_converged, [id(u) for u in self.unplaced_instruments]))
+
+    def _once(self, what: str, count: "Callable[[], Counter[str]]") -> "Counter[str]":
+        """Return what ``count`` returns for the drawing as it stands,
+        counted once for each drawing while :meth:`_remembering`.
+
+        Parameters
+        ----------
+        what : str
+            Name of the count.
+        count : Callable[[], Counter[str]]
+            Counts the drawing.
+
+        Returns
+        -------
+        Counter[str]
+            The counts, for the caller to change.
+        """
+        if self._seen is None:
+            return count()
+        key = what, self._drawn_from(routes=True)
+        if key not in self._seen:
+            self._seen[key] = count()
+        return self._seen[key].copy()
+
+    def _run_router(self, router) -> None:
+        """Route every stream, or, while :meth:`_remembering`, put back
+        what the default router drew from the same frames, taps and
+        ``via()`` routes.
+
+        Parameters
+        ----------
+        router : object
+            Router with ``route(fs)``.
+
+        Raises
+        ------
+        ValueError
+            If the default router meets a frame that is not finite.
+        RuntimeError
+            If the default router's path search exceeds its budget.
+        """
+        from pandid.render.svg import tap_lines, tap_route
+        from pandid.routing import DefaultRouter
+
+        if self._seen is None or type(router) is not DefaultRouter:
+            router.route(self)
+            return
+        # The router reads an automatic route only to find the way a tap
+        # line leaves it.
+        key = ("route", self._drawn_from(routes=False),
+               repr([tap_route(*line) for line in tap_lines(self)]),
+               self._priced, self._laying_out, self._clear_fallback, self._recheck, self._lanes)
+        lines = [s for s in self.streams if s.route is None or not s.route.manual]
+        if key not in self._seen:
+            before = [s.route for s in lines]
+            relaned, self._relaned = self._relaned, False
+            try:
+                router.route(self)
+            finally:
+                laned, self._relaned = self._relaned, relaned or self._relaned
+            # A line the router leaves alone keeps the route it came with.
+            if not any(s.route is route for s, route in zip(lines, before)):
+                self._seen[key] = (copy.deepcopy([s.route for s in lines]),
+                                   self._undercharged, laned)
+            return
+        routes, self._undercharged, laned = self._seen[key]
+        self._relaned = self._relaned or laned
+        for s, route in zip(lines, copy.deepcopy(routes)):
+            s.route = route
 
     @property
     def auto_faces(self) -> bool:
@@ -2666,32 +2799,33 @@ class Flowsheet:
         """
         from pandid.routing.lanes import _score
 
-        if not self._in_route:
-            self._forget_unheld(edited=False)
-            self._drawn_unpinned(keep=False)
-        if self._in_route or all(s.route is None or s.route.manual for s in self.streams):
-            self._lay_out(engine, afresh=not self._in_route)
-            return
-        before = self._drawing(), self._record()
-        starts = []
-        for afresh in (False, True):
-            self._put_drawing(before[0])
-            self._put_record(before[1])
-            self._lay_out(engine, afresh=afresh)
-            start = self._drawing(), self._record()
-            try:
-                self.route()
-                judged = _score(self)
-            except Exception:
-                judged = None
-            starts.append((start, judged))
-        (drawn, drawn_judged), (fresh, fresh_judged) = starts
-        keep = fresh_judged is not None and (drawn_judged is None or (
-            fresh_judged[1] <= drawn_judged[1]
-            and not any(n > drawn_judged[0][k] for k, n in fresh_judged[0].items())))
-        chosen = fresh if keep else drawn
-        self._put_drawing(chosen[0])
-        self._put_record(chosen[1])
+        with self._remembering(engine=engine):
+            if not self._in_route:
+                self._forget_unheld(edited=False)
+                self._drawn_unpinned(keep=False)
+            if self._in_route or all(s.route is None or s.route.manual for s in self.streams):
+                self._lay_out(engine, afresh=not self._in_route)
+                return
+            before = self._drawing(), self._record()
+            starts = []
+            for afresh in (False, True):
+                self._put_drawing(before[0])
+                self._put_record(before[1])
+                self._lay_out(engine, afresh=afresh)
+                start = self._drawing(), self._record()
+                try:
+                    self.route()
+                    judged = _score(self)
+                except Exception:
+                    judged = None
+                starts.append((start, judged))
+            (drawn, drawn_judged), (fresh, fresh_judged) = starts
+            keep = fresh_judged is not None and (drawn_judged is None or (
+                fresh_judged[1] <= drawn_judged[1]
+                and not any(n > drawn_judged[0][k] for k, n in fresh_judged[0].items())))
+            chosen = fresh if keep else drawn
+            self._put_drawing(chosen[0])
+            self._put_record(chosen[1])
 
     def _lay_out(self, engine, afresh: bool) -> None:
         """Lay out every unit, replacing any previous frames.
@@ -2957,23 +3091,24 @@ class Flowsheet:
         from pandid.routing import DefaultRouter
         from pandid.routing.lanes import _score
 
-        if self._drawn_unpinned(router):
-            return
-        if (not self._route_full(router) or self._in_route or self._laying_out
-                or self.route_converged or not self._auto_laid
-                or self.loops
-                or not (router is None or type(router) is DefaultRouter)):
-            return
-        drawn, judged = (self._drawing(), self._record()), _score(self)
-        self._lay_out(self._engine, afresh=False)
-        try:
-            self._route_full(router)
-            kept = _beats(_score(self), judged)
-        except Exception:
-            kept = False
-        if not kept:
-            self._put_drawing(drawn[0])
-            self._put_record(drawn[1])
+        with self._remembering(router, self._engine):
+            if self._drawn_unpinned(router):
+                return
+            if (not self._route_full(router) or self._in_route or self._laying_out
+                    or self.route_converged or not self._auto_laid
+                    or self.loops
+                    or not (router is None or type(router) is DefaultRouter)):
+                return
+            drawn, judged = (self._drawing(), self._record()), _score(self)
+            self._lay_out(self._engine, afresh=False)
+            try:
+                self._route_full(router)
+                kept = _beats(_score(self), judged)
+            except Exception:
+                kept = False
+            if not kept:
+                self._put_drawing(drawn[0])
+                self._put_record(drawn[1])
 
     def _drawn_unpinned(self, router=None, keep: bool = True) -> bool:
         """Draw an edited sheet as route() does without its equipment's
@@ -3728,7 +3863,7 @@ class Flowsheet:
         for route in held:
             route.manual = True
         try:
-            router.route(self)
+            self._run_router(router)
             return True
         except Exception:
             return False
@@ -3750,15 +3885,27 @@ class Flowsheet:
             What :meth:`_counted_flaws` counts, plus, with ``tags``,
             ``tag-on-line``: the pieces of drawn line under each unit's tag.
         """
+        from collections import Counter
+
         from pandid.render.svg import _erases, _ink, _unit_label_box, unit_tags
 
+        def on_line() -> Counter[str]:
+            """Count the pieces of drawn line under each unit's tag.
+
+            Returns
+            -------
+            Counter[str]
+                ``tag-on-line``.
+            """
+            ink = _ink(self, "vertical")
+            boxes = [_unit_label_box(tag) for _, tag, _ in unit_tags(self, None, "vertical")
+                     if tag is not None]
+            return Counter({"tag-on-line": sum(sum(_erases(box, ink)[1:])
+                                               for box in boxes if box is not None)})
+
         flaws = self._counted_flaws()
-        if not tags:
-            return flaws
-        ink = _ink(self, "vertical")
-        boxes = [_unit_label_box(tag) for _, tag, _ in unit_tags(self, None, "vertical")
-                 if tag is not None]
-        flaws["tag-on-line"] = sum(sum(_erases(box, ink)[1:]) for box in boxes if box is not None)
+        if tags:
+            flaws.update(self._once("tags", on_line))
         return flaws
 
     def _counted_flaws(self) -> Counter[str]:
@@ -3829,7 +3976,7 @@ class Flowsheet:
                     if not place_control(self):
                         self.route_converged = True
                         break
-                    router.route(self)
+                    self._run_router(router)
                 new = _score(self)
                 kept = (len(off()) < len(loose) and new[1] <= taps
                         and not any(n > before[0][k] for k, n in new[0].items()))
@@ -4071,13 +4218,13 @@ class Flowsheet:
                         if st.route is not None and not st.route.manual:
                             st.route = None
                     place_control(self)
-                    router.route(self)
+                    self._run_router(router)
                 self.route_converged = False
                 for _ in range(MAX_PLACEMENT_PASSES):
                     if not place_control(self):
                         self.route_converged = True
                         break
-                    router.route(self)
+                    self._run_router(router)
                 kept = self._kept_clear and _taps_off(self) <= off and not any(
                     n > before[k] for k, n in _flaws(self, full=True).items())
             except Exception:
@@ -4373,7 +4520,7 @@ class Flowsheet:
                 if not place_control(self):
                     self.route_converged = True
                     break
-                router.route(self)
+                self._run_router(router)
 
         def attempt(may_hang: bool, keep_clear: bool) -> None:
             """Place balloons again, and keep that only if a balloon moved as
@@ -4412,7 +4559,7 @@ class Flowsheet:
             # Start from the sheet as routed without hanging, not from a
             # hung controller left by the last route().
             self._unhang()
-            router.route(self)
+            self._run_router(router)
             place()
             # Hang each controller it can off its actuator, then keep each
             # chained balloon off its tapped line, hanging as kept.
