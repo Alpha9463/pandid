@@ -413,6 +413,7 @@ class VisibilityGraph(LaneGrid):
         Port escape node by ``(unit name, port name)``.
     recycle_y : list[float]
         Recycle lanes above and below the drawing.
+
     Raises
     ------
     ValueError
