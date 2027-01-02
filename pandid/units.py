@@ -693,7 +693,10 @@ class Unit:
         Parameters
         ----------
         col, row : int or None, optional
-            Flow column, west to east, and place down that column.
+            Flow column, west to east, and order among the units pinned by
+            ``row``, 0 the top: down that column with a ``col``, and down the
+            whole sheet, whatever their columns, with none. A ``row`` the
+            drawing does not honour is reported as ``pin-not-honored``.
         x, y : float or None, optional
             Pixel coordinate of the corner, or of ``port``.
         orientation : float, optional

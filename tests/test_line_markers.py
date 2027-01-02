@@ -205,8 +205,8 @@ def test_a_marker_drawn_over_a_unit_is_reported_with_the_call_that_moves_it() ->
     line.mark("tie-in", at=0.02, number="TI-1")
     fs.route()
     assert [i.message for i in fs.validate() if i.code == "line-marker-crowded"] == [
-        "the tie-in at=0.02 on S1 is drawn over F. Mark it elsewhere along S1: drop it from "
-        "S1.markers and call S1.mark('tie-in', at=..., number='TI-1')"
+        "the tie-in at=0.02 on S1 (F.outlet to P.inlet) is drawn over F. Mark it elsewhere "
+        "along S1: drop it from S1.markers and call S1.mark('tie-in', at=..., number='TI-1')"
     ]
 
 

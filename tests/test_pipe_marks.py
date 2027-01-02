@@ -190,9 +190,9 @@ def test_marks_with_no_clear_run_are_not_drawn_and_are_reported() -> None:
     svg = fs.to_svg(diagram="p&id")
     assert "<line" not in svg.split('<g id="streams">', 1)[1].split("</g>", 1)[0]
     assert [i.message for i in fs.validate() if i.code == "line-mark-crowded"] == [
-        "S1 has no straight run 80 px long clear of units and other lines for its jacket "
-        "mark, so it is not drawn. Lengthen a straight run of S1, or move the units and "
-        "lines beside it apart"
+        "S1 (F.outlet to P.inlet) has no straight run 80 px long clear of units and other "
+        "lines for its jacket mark, so it is not drawn. Lengthen a straight run of S1, or "
+        "move the units and lines beside it apart"
     ]
 
 

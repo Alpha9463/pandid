@@ -1198,7 +1198,10 @@ def test_a_balloon_tapping_a_line_with_an_unplaced_end_names_the_line():
     fs.layout()
     ly = [i for i in _found(fs, "instrument-unplaced") if i.message.startswith("LY-1")]
     assert len(ly) == 1
-    assert f"hangs off stream {sig.name}, which has an end nothing placed" in ly[0].message
+    assert (
+        f"hangs off stream {sig.name} (LT-1.sig_out to LIC-1.sig_in), which has an end nothing placed"
+        in ly[0].message
+    )
 
 
 def test_render_refuses_the_sheet_by_the_finding_and_not_the_bounding_box():
@@ -1513,7 +1516,9 @@ def test_an_energy_line_that_names_no_carrier_is_reported_on_a_pfd():
     fs, duty = heat_integrated()
     (found,) = _found(fs, "energy-carrier-missing")
     assert found.severity == "warning"
-    assert found.message.startswith(f"{duty.name}, the energy line from E-2 to E-1,")
+    assert found.message.startswith(
+        f"{duty.name} (E-2.utility_out to E-1.utility_in), an energy line,"
+    )
     assert "4.3.2 e)" in found.message
 
 
@@ -1872,7 +1877,10 @@ def test_a_pin_that_is_not_a_number_is_an_error(value, axis):
     """Check that a NaN or infinite pin on either axis is a pin-not-finite error."""
     issues = _found(_off_sheet(value, axis), "pin-not-finite")
     assert [i.severity for i in issues] == ["error"]
-    assert f"E-101 pinned {axis}={value!r} is not a finite number" == issues[0].message
+    assert issues[0].message == (
+        f"E-101 pinned {axis}={value!r} is not a finite number. "
+        f"Give {axis}= in pixels: call .pin(x=..., y=...) on E-101"
+    )
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf")])
@@ -2399,7 +2407,9 @@ def test_a_line_drawn_up_through_the_unit_it_runs_to_is_reported():
     fs.streams[0].via([(x, y)])
 
     (said,) = _own_unit_findings(fs)
-    assert said.startswith("stream S1 is drawn through E-101, which it runs to")
+    assert said.startswith(
+        "stream S1 (F.outlet to E-101.shell_in) is drawn through E-101, which it runs to"
+    )
     assert "E-101.shell_in" in said and "N face" in said
 
 
@@ -2410,7 +2420,9 @@ def test_a_line_that_leaves_through_the_wrong_face_of_its_source_is_reported():
     fs.streams[1].via([(x, y)])
 
     (said,) = _own_unit_findings(fs)
-    assert said.startswith("stream S2 is drawn through E-101, which it leaves from")
+    assert said.startswith(
+        "stream S2 (E-101.shell_out to P.inlet) is drawn through E-101, which it leaves from"
+    )
     assert "E-101.shell_out" in said and "S face" in said
 
 
@@ -2421,7 +2433,9 @@ def test_a_diagonal_drawn_through_the_unit_it_runs_to_is_reported():
     fs.streams[0].via([(x + 90, fy), (x + 90, y + 90)])
 
     (said,) = _own_unit_findings(fs)
-    assert said.startswith("stream S1 is drawn through E-101, which it runs to")
+    assert said.startswith(
+        "stream S1 (F.outlet to E-101.shell_in) is drawn through E-101, which it runs to"
+    )
     assert len(_found(fs, "route-diagonal")) == 1
 
 
@@ -2478,7 +2492,9 @@ def test_a_straight_line_drawn_through_the_unit_it_runs_to_is_reported():
     fs.to_svg()
 
     (said,) = _own_unit_findings(fs)
-    assert said.startswith("stream S1 is drawn through E-101, which it runs to")
+    assert said.startswith(
+        "stream S1 (F.outlet to E-101.shell_in) is drawn through E-101, which it runs to"
+    )
 
 
 # --- a crossing on a nozzle, a line along a box edge --------------------------
@@ -2504,7 +2520,11 @@ def test_a_crossing_inside_an_arrowhead_length_of_a_nozzle_is_reported():
     """Check that a line crossed 5px before the nozzle it runs to is reported."""
     (issue,) = _found(_crossing_from_nozzle(5.0), "route-crosses-near-nozzle")
     assert issue.severity == "warning"
-    assert issue.message == "stream S2 crosses S1 5.0px from AP.inlet"
+    assert issue.message == (
+        "stream S2 (B.outlet to BP.inlet) crosses S1 (A.outlet to AP.inlet) 5.0px from AP.inlet, "
+        "too close to tell from the line's end. Draw either with via() so that they cross "
+        "further from it"
+    )
 
 
 def test_a_crossing_an_arrowhead_length_clear_of_the_nozzle_is_not_reported():
@@ -2541,7 +2561,8 @@ def test_a_line_drawn_along_a_box_edge_is_reported():
     (issue,) = _found(_run_over_vessel(1.5), "route-along-unit")
     assert issue.severity == "warning"
     assert issue.message == (
-        "stream S1 runs along the edge of V-1. Move V-1 clear of it: call .pin(x=..., y=...) on V-1"
+        "stream S1 (A.outlet to AP.inlet) runs along the edge of V-1. Move V-1 clear of it: "
+        "call .pin(x=..., y=...) on V-1, or draw the line round it with via()"
     )
 
 
@@ -2556,7 +2577,9 @@ def test_a_line_at_the_edge_tolerance_from_a_box_is_reported():
 def test_a_line_along_a_balloon_says_how_to_move_the_balloon():
     """Check that a run along an attached balloon names attach(), not pin()."""
     (issue,) = _found(_run_over_vessel(1.5, balloon=True), "route-along-unit")
-    assert issue.message.startswith("stream S1 runs along the edge of LT-1. LT-1 hangs off V-1")
+    assert issue.message.startswith(
+        "stream S1 (A.outlet to AP.inlet) runs along the edge of LT-1. LT-1 hangs off V-1"
+    )
     assert "call .attach(<the V-1 unit>, face=..., offset=...) on LT-1" in issue.message
     assert "pin(" not in issue.message
 

@@ -573,7 +573,8 @@ def _report_unused_sections(fs, sec_before: dict[str, str], seen: set) -> None:
     unused = [Issue(
         "warning", _UNUSED_SECTION_CODE,
         f"stream_table_sections names {key!r}, which no stream in the table "
-        f"sets, so its heading {label!r} never appears"
+        f"sets, so its heading {label!r} never appears. Name the first property "
+        f"under that heading as a stream spells it, or drop the entry"
     ) for key, label in sec_before.items() if key not in seen]
     fs.warnings = [w for w in fs.warnings
                    if getattr(w, "code", "") != _UNUSED_SECTION_CODE] + unused

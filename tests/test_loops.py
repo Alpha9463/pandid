@@ -292,7 +292,7 @@ def test_out_of_sequence_control_functions_warn():
     assert warning.severity == "warning"
     assert "FCI-303 spells its control functions 'FCI'" in warning.message
     assert "ISO 15519-2:2015 5.2.4" in warning.message
-    assert "this tag reads 'FIC'" in warning.message
+    assert "Write the letters as 'FIC'" in warning.message
 
 
 def test_the_sequence_is_a_warning_and_never_stops_the_drawing():
