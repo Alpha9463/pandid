@@ -716,8 +716,11 @@ def _gauged_train(units: int, recycle: bool = False, product: bool = True) -> Fl
 
 def _folded(frames: dict[str, Frame]) -> bool:
     """Return whether an exchanger or the product is drawn west of the first pump."""
-    return any(frame.x < frames["P-0"].x for name, frame in frames.items()
-               if name.startswith(("E-", "Product")))
+    return any(
+        frame.x < frames["P-0"].x
+        for name, frame in frames.items()
+        if name.startswith(("E-", "Product"))
+    )
 
 
 def test_a_sheet_is_folded_only_where_it_is_too_wide_once_drawn() -> None:
@@ -743,8 +746,9 @@ def test_a_sheet_whose_one_band_would_cover_a_note_is_folded() -> None:
 
 def test_a_sheet_refused_in_one_band_is_folded(monkeypatch: pytest.MonkeyPatch) -> None:
     refusal = Issue("error", "unit-overlap", "P-0 overlaps E-1")
-    monkeypatch.setattr(Flowsheet, "_findings",
-                        lambda self, *args, **kwargs: [refusal] if self._unfolded else [])
+    monkeypatch.setattr(
+        Flowsheet, "_findings", lambda self, *args, **kwargs: [refusal] if self._unfolded else []
+    )
     assert _folded(_drawn(lambda: _gauged_train(7), {}))
 
 
