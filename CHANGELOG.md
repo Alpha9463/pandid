@@ -33,8 +33,9 @@ Most sheets without pins draw differently from 0.2.0.
 - Lines take `tracing=`, `insulated=` and `jacketed=`, and `line.mark()` draws a
   battery limit, limit of supply, tie-in or spec break.
 - Instruments take `function=` for a function block, `taps=` for two process
-  taps and `element=` for a thermowell, radar or similar. `FlowElement` draws
-  flowmeters, and signals can be hydraulic or wireless.
+  taps and `element=` for a thermowell, radar or similar. `FlowElement`
+  adds magnetic, ultrasonic, thermal mass, orifice, flume and weir types, and
+  signals can be hydraulic or wireless.
 - `fs.package()` frames a package unit.
 - `fs.line_list()`, `fs.equipment_list()` and `fs.instrument_index()` return the
   sheet's schedules as rows.
@@ -44,18 +45,18 @@ Most sheets without pins draw differently from 0.2.0.
 - `validate()` finds more: lines and tap lines through or along equipment,
   anything drawn over a note, pins not kept, and line numbers or stream data
   not drawn.
-- `docs/api.md` and `help(pandid)` say how layout works and how to hold a
-  drawing while you change one thing.
 
 ### Changed
 
 - `Blower()` draws a fan instead of a compressor.
 - `Fitting(variant="orifice")` draws the ISO 10628-2 orifice plate.
-- A signal line needs no `kind=`: it is pneumatic to a diaphragm actuator and
-  electric otherwise, so a loop on a motor or solenoid valve now draws an
-  electric signal.
+- A signal line needs no `kind=`: it is pneumatic to a valve with a diaphragm or
+  piston actuator, or none drawn, and electric otherwise, so a loop on a motor or
+  solenoid valve now draws an electric signal.
 - A `Vessel` with a `width` or `height` keeps its heads, supports and nozzles
-  their own size instead of stretching them.
+  their own size instead of stretching them. A size too small for them is refused.
+- An inlet or outlet of a `Tank`, `Vessel` or `Block` moves to the face that draws
+  fewer bends, on pinned sheets too. Name the face to hold it: `outputs=["S"]`.
 - `validate()` includes what the last render found, and names lines by the
   nozzles they join.
 
@@ -65,13 +66,15 @@ These are removed in 0.4.0.
 
 - `Valve` variants that name an actuator: `"control"`, `"butterfly_pneumatic"`,
   `"motor"`, `"solenoid"`, `"hydraulic"` and `"manual"`. Use `actuator=`, with
-  `variant=` for the body.
+  `variant=` for the body. The first two become `"diaphragm"` and `"manual"`
+  becomes `"handwheel"`.
 - `normal_position="closed"` on a butterfly valve with a diaphragm actuator. Drop
   it, or give `fail="closed"`.
 - `pandid.document.equipment_list()` and `type: equipment_list` in a spec. Use
   `equipment_table`.
 - `duty` on `Reactor(variant="jacketed")`. Use `JacketedReactor`.
-- Setting `variant` on a unit already built. Build a new one.
+- Setting `variant` on a built valve, vessel, tank, filter, exchanger, reactor or
+  separator. Build a new one.
 
 ### Removed
 
@@ -94,8 +97,8 @@ These are removed in 0.4.0.
 - Balloons tap the line or equipment they measure, and keep off pipes, motors and
   other units.
 - Lines make fewer needless turns and crossings, and keep clear of equipment.
-- Valves on neighbouring lines, and foot valves ahead of a pump, no longer
-  overlap.
+- Valves on neighbouring lines, and foot valves ahead of a pump, overlap less
+  often.
 - Tags, fail letters and notes cover one another and the lines beside them less
   often.
 - Trip, logic and interlock balloons draw their letters as well as their number.
