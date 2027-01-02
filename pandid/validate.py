@@ -2115,13 +2115,14 @@ def _crowded_lines(lines: "Iterable[tuple[Stream, list[tuple[float, float]]]]"
             out.append(Issue("warning", "lines-crowded",
                              f"{a} is drawn on top of {onto}. {cure}"))
             continue
+        pair = (sa,) if sa is sb else (sa, sb)
         out.append(Issue(
             "warning", "lines-crowded",
-            f"{a} and {b} run parallel at {where} {a_at:g} and {b_at:g}, leaving "
+            f"{f'two runs of {a}' if sa is sb else f'{a} and {b}'} run parallel at {where} {a_at:g} and {b_at:g}, leaving "
             f"{gap:.1f}px ({gap * unit_mm:.2f} mm) of paper between them -- under "
             f"the {need:.0f}px ISO 10628-1 5.3.2 asks between parallel lines, "
             f"twice the wider of the two and never less than 1 mm. "
-            + _redraw_cure("so that they run further apart", sa, sb)))
+            + _redraw_cure("so that they run further apart", *pair)))
     return out
 
 

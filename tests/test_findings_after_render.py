@@ -108,12 +108,12 @@ def test_validate_lists_a_finding_of_both_formats_once() -> None:
 
 def test_validate_leaves_out_what_only_the_draw_io_export_loses() -> None:
     fs = P.Flowsheet("approximated")
-    valve = fs.add(P.Valve("XV-1", actuator="piston"))
-    fs.connect(fs.add(P.Feed("F")).outlet, valve.inlet)
-    fs.connect(valve.outlet, fs.add(P.Product("P")).inlet)
-    fs.to_drawio(diagram="p&id")
+    fs.add(P.Crusher("CR-1"))
+    fs.to_svg()
+    before = fs.validate()
+    fs.to_drawio()
     assert "drawio-approximated" in [i.code for i in fs.warnings]
-    assert fs.validate() == []
+    assert fs.validate() == before
 
 
 def test_validate_judges_the_stream_table_it_is_asked_about_not_the_one_last_drawn() -> None:
@@ -145,6 +145,21 @@ def test_the_command_line_validates_the_findings_of_a_render(
     assert main(["validate", "--diagram", "p&id", str(spec)]) == EXIT_OK
     assert "label-over-balloon" in capsys.readouterr().out
     assert [p.name for p in tmp_path.iterdir()] == ["labelled.json"]
+
+
+def test_draw_prints_what_only_the_draw_io_export_loses(
+    tmp_path: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+
+    fs = P.Flowsheet("approximated")
+    fs.add(P.Crusher("CR-1"))
+    spec = tmp_path / "crusher.json"
+    spec.write_text(json.dumps(fs.to_dict()), encoding="utf-8")
+    assert main(["draw", str(spec), "-o", str(tmp_path / "x.drawio")]) == EXIT_OK
+    said = capsys.readouterr().err
+    assert said.count("warning: CR-1 has no draw.io stencil") == 1
+    assert "see: pandid validate" not in said
 
 
 def test_the_command_line_refuses_the_table_sheet_draw_refuses(
@@ -283,3 +298,14 @@ def test_a_crossing_names_both_lines_by_their_nozzles_signals_included() -> None
     said = " ".join(i.message for i in fs.validate())
     assert "S1 (A.outlet to B.inlet)" in said
     assert "(PT-1.sig_out to PIC-1.sig_in)" in said
+
+
+def test_a_line_crowding_itself_is_named_once() -> None:
+    fs = P.Flowsheet("itself")
+    a, b = fs.add(P.Feed("A")).pin(x=60, y=200), fs.add(P.Product("B")).pin(x=500, y=300)
+    line = fs.connect(a.outlet, b.inlet)
+    fs.route()
+    line.via([(300, 240), (200, 240), (200, 244), (400, 244)])
+    said = _said(fs, "lines-crowded")
+    assert said.startswith("two runs of S1 (A.outlet to B.inlet) run parallel at y 240 and 244")
+    assert said.endswith("Draw it with via() so that they run further apart")

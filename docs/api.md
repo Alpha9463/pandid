@@ -566,6 +566,9 @@ nothing itself:
 | With `diagram=`, or after rendering another type | Those of the renders of that type only; none if it was not rendered. |
 | After an edit, or a layout that moves anything | None, until the next render. |
 
+What the draw.io format cannot draw, `drawio-approximated`, is a limit of the
+export that no edit to the sheet clears, so it is only in `fs.warnings`.
+
 So render again after each edit, then call `fs.validate()`. A finding names a
 line by its name and its two nozzles, as `S2 (TK-1.outlet to FV-1.inlet)`.
 
@@ -650,7 +653,8 @@ pandid symbols [--kind KIND]
 
 `SPEC` is JSON or YAML; YAML needs `pandid[yaml]`. `draw` defaults to an SVG
 beside the spec. `validate` draws the sheet without writing it and prints
-findings, those of the render included; `symbols` lists registered
+findings, those of the render included, or the refusal if `draw` would refuse
+it; `symbols` lists registered
 variants. Exit codes: `0` success, `1` rejected sheet, `2` invalid command,
 `3` missing optional extra.
 

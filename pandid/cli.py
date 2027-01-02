@@ -190,11 +190,17 @@ def _draw(args: argparse.Namespace) -> int:
         f"wrote {out}  ({sheet}{_plural(len(fs.units), 'unit')}, "
         f"{_plural(len(fs.streams), 'stream')})"
     )
-    if fs.warnings:
+    # validate does not export to draw.io, so print what only the export finds.
+    exported = {issue for issue in fs.warnings if issue.code.startswith("drawio-")}
+    for message in sorted(issue.message for issue in exported):
+        _note(f"warning: {message}")
+    found = set(fs.warnings) - exported
+    if found:
         # Point to the validate command for the same drawing.
         sheet = f" --diagram '{args.diagram}'" if args.diagram != "pfd" else ""
         table = " --stream-table" if args.stream_table else ""
-        _note(f"{_plural(len(fs.warnings), 'warning')}; "
+        table += " sheet" if args.stream_table == TABLE_SHEET else ""
+        _note(f"{_plural(len(found), 'warning')}; "
               f"see: pandid validate{sheet} {args.spec}{table}")
     return EXIT_OK
 
